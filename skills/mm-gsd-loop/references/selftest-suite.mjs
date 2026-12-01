@@ -426,6 +426,108 @@ export function runRequirementMiningCases({ eqN }) {
   eqN(phaseReqs(root, "28").join(","), "REQ-51", "mining-6 phaseReqs 剔 baseline 行的 REQ");
   writeFileSync(join(root, ".planning", "req-ledger.md"), "| REQ | 处置 | 指向 | 说明 |\n|---|---|---|---|\n| REQ-51 | delivered | 0.7.5 | 已交付 |\n");
   eqN(phaseReqs(root, "28").join(","), "", "mining-7 phaseReqs 剔 req-ledger 已处置的 REQ");
+  // ---- 39-R1 对抗审查孪生断言(I-024: B-04 / B-05 / W-01..W-04 / W-06) ----
+  // B-04 + W-06: covers 变体写法与主检查器 FIELD_RE 同口径 + REQ 号剥句末点号 + Baseline /i
+  const root2 = mkdtempSync(join(tmpdir(), "mm-gsd-mining-39r1-"));
+  mkdirSync(join(root2, ".planning"), { recursive: true });
+  writeFileSync(join(root2, ".planning", "REQUIREMENTS.md"), [
+    "- REQ-61: 活需求1",
+    "- REQ-62: 活需求2",
+    "- REQ-63: 活需求3",
+    "- REQ-64: 活需求4",
+    "- REQ-65.1: 活需求5",
+    "- REQ-66: 大写首字母(Baseline 0.7.0)",
+    "- REQ-67: 全角全大写（BASELINE 0.7.0）",
+  ].join("\n") + "\n");
+  writeFileSync(join(root2, ".planning", "39-01-PLAN.md"), "### T1\n* **covers**: REQ-61\n");
+  writeFileSync(join(root2, ".planning", "39-02-PLAN.md"), "### T1\n  - covers: REQ-62\n");
+  writeFileSync(join(root2, ".planning", "39-03-PLAN.md"), "### T1\n* **covers** : REQ-63, REQ-64., REQ-65.1., REQ-66, REQ-67\n");
+  writeFileSync(join(root2, ".planning", "req-ledger.md"), "| REQ | 处置 | 指向 | 说明 |\n|---|---|---|---|\n");
+  const pr39 = phaseReqs(root2, "39");
+  eqN(pr39.includes("REQ-61"), true, "39R1-b04-1 phaseReqs 认星号列表 * **covers**:");
+  eqN(pr39.includes("REQ-62"), true, "39R1-b04-2 phaseReqs 认缩进无加粗 covers:");
+  eqN(pr39.includes("REQ-63"), true, "39R1-b04-3 phaseReqs 认冒号前空格 * **covers** :");
+  eqN(pr39.includes("REQ-64") && !pr39.includes("REQ-64.") && pr39.includes("REQ-65.1"), true, "39R1-w06-1 phaseReqs 剥离句末点号并保留内部点号");
+  eqN(!pr39.includes("REQ-66") && !pr39.includes("REQ-67"), true, "39R1-w06-2 phaseReqs Baseline 剔除大小写不敏感(/i)");
+  rmSync(root2, { recursive: true, force: true });
+  // B-05(判红方向): 未闭合 / 逆序 / 孤立闭合 / HTML 注释包裹整节 / 块内多行注释包裹来源行
+  const b05Unclosed = checkRequirementMining({ ctxText: ["<mining>", "### REQ-51 夹具", ...full].join("\n"), reqs: [{ id: "REQ-51" }] });
+  eqN(b05Unclosed.some((p) => p.message.includes("格式错") && p.message.includes("未闭合")), true, "39R1-b05-1 <mining> 未闭合 → 判格式错而非豁免");
+  const b05Rev = checkRequirementMining({ ctxText: ["</mining>", "### REQ-51 夹具", ...full, "<mining>"].join("\n"), reqs: [{ id: "REQ-51" }] });
+  eqN(b05Rev.some((p) => p.message.includes("格式错") && p.message.includes("逆序")), true, "39R1-b05-2 </mining> 先于 <mining>(逆序) → 判格式错而非豁免");
+  const b05Orphan = checkRequirementMining({ ctxText: "</mining>\n", reqs: [{ id: "REQ-51" }] });
+  eqN(b05Orphan.some((p) => p.message.includes("格式错") && p.message.includes("孤立")), true, "39R1-b05-3 孤立 </mining> → 判格式错而非豁免");
+  const b05Wrap = checkRequirementMining({ ctxText: `<!--\n${ctx(full)}\n-->`, reqs: [{ id: "REQ-51" }] });
+  eqN(b05Wrap.some((p) => p.message.includes("格式错") && p.message.includes("注释")), true, "39R1-b05-4 HTML 注释包裹整节 <mining> → 判格式错而非豁免");
+  const b05InlineComment = checkRequirementMining({ ctxText: ctx(q4.concat(["<!--", "- **来源**: 用户原话「藏在注释里」", "-->"])), reqs: [{ id: "REQ-51" }] });
+  eqN(b05InlineComment.some((p) => p.message.includes("来源")), true, "39R1-b05-5 块内多行 HTML 注释包裹来源行 → 剥注释后判缺来源");
+  // W-02(判红方向): 空壳来源(文档:/既有决策:)与占位答案(TBD/待补/-/N/A)
+  const w02DocEmpty = checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 文档:"])), reqs: [{ id: "REQ-51" }] });
+  eqN(w02DocEmpty.some((p) => p.message.includes("空壳") && p.fix.includes("文档:")), true, "39R1-w02-1 空壳来源 文档: → 判红并给补法");
+  const w02DecEmpty = checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 既有决策:   "])), reqs: [{ id: "REQ-51" }] });
+  eqN(w02DecEmpty.some((p) => p.message.includes("空壳") && p.fix.includes("既有决策:")), true, "39R1-w02-2 空壳来源 既有决策: → 判红并给补法");
+  const w02Ph = checkRequirementMining({
+    ctxText: ctx(["- **真实需求**: TBD", "- **谁消费**: 待补", "- **什么时候会废**: -", "- **做完长什么样**: N/A", "- **来源**: 用户原话「测试」"]),
+    reqs: [{ id: "REQ-51" }],
+  });
+  eqN(["真实需求", "谁消费", "什么时候会废", "做完长什么样"].every((q) => w02Ph.some((p) => p.message.includes(q) && p.message.includes("占位"))), true, "39R1-w02-3 四问占位答案(TBD/待补/-/N/A)全部判红");
+  const w02SrcPh1 = checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 文档: TBD"])), reqs: [{ id: "REQ-51" }] });
+  const w02SrcPh2 = checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 既有决策: N/A"])), reqs: [{ id: "REQ-51" }] });
+  eqN(w02SrcPh1.some((p) => p.message.includes("占位")) && w02SrcPh2.some((p) => p.message.includes("占位")), true, "39R1-w02-4 来源前缀后跟占位词(文档: TBD / 既有决策: N/A)判红");
+  // W-03(判红/去重方向): 同名 REQ 重复块判红;同块重复字段行一空一非空取非空,双非空判红
+  const w03DupBlock = checkRequirementMining({
+    ctxText: ["<mining>", "### REQ-51 块一", ...full, "### REQ-51 块二", ...full, "</mining>"].join("\n"),
+    reqs: [{ id: "REQ-51" }],
+  });
+  eqN(w03DupBlock.some((p) => p.message.includes("重复块,以后一个为准前先清理")), true, "39R1-w03-1 同名 REQ 重复块判红并指明清理");
+  const w03OneEmpty = checkRequirementMining({
+    ctxText: ctx(["- **真实需求**: ", "- **真实需求**: 真实答案", "- **谁消费**: 人看", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到", "- **来源**: ", "- **来源**: 用户原话「测试」"]),
+    reqs: [{ id: "REQ-51" }],
+  });
+  eqN(w03OneEmpty.length, 0, "39R1-w03-2 同块重复字段行一空一非空 → 取非空者放行");
+  const w03TwoNonEmpty = checkRequirementMining({
+    ctxText: ctx(["- **真实需求**: 答案甲", "- **真实需求**: 答案乙", "- **谁消费**: 人看", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到", "- **来源**: 用户原话「甲」", "- **来源**: 用户原话「乙」"]),
+    reqs: [{ id: "REQ-51" }],
+  });
+  eqN(w03TwoNonEmpty.some((p) => p.message.includes("真实需求") && p.message.includes("重复")) && w03TwoNonEmpty.some((p) => p.message.includes("来源") && p.message.includes("重复")), true, "39R1-w03-3 同块重复字段行双非空(四问+来源)判红");
+  // W-04(放行方向): 七种合法中文 Markdown 写法不误红
+  eqN(checkRequirementMining({
+    ctxText: ctx(["- **真实需求**：全角冒号需求", "- **谁消费**：日常用户", "- **什么时候会废**：推模式替代时", "- **做完长什么样**：打开页面即见", "- **来源**：文档：specs/prd.md"]),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-1 全角冒号(四问行+来源行+文档：前缀)放行");
+  eqN(checkRequirementMining({
+    ctxText: ctx(["- **真实需求:** 冒号在加粗内", "- **谁消费:** 人看", "- **什么时候会废:** 没人用", "- **做完长什么样:** 看得到", "- **来源:** 既有决策:D-01"]),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-2 冒号在加粗内(**真实需求:** / **来源:**)放行");
+  eqN(checkRequirementMining({
+    ctxText: ctx(["- **真实需求** : 冒号前有空格", "- **谁消费** : 人看", "- **什么时候会废** : 没人用", "- **做完长什么样** : 看得到", "- **来源** : 文档:specs/prd.md"]),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-3 冒号前空格(**来源** :)放行");
+  eqN(checkRequirementMining({
+    ctxText: ctx(["* **真实需求**: 星号列表", "* **谁消费**: 人看", "* **什么时候会废**: 没人用", "* **做完长什么样**: 看得到", "* **来源**: 用户原话「星号」"]),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-4 星号列表符(* **标签**:)放行");
+  eqN(checkRequirementMining({
+    ctxText: ctx(["- **真实需求**:", "  下一行缩进续写答案", "- **谁消费**:", "下一行懒续写答案", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到", "- **来源**: 用户原话「续行」"]),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-5 四问答案跨行续写(缩进+懒续行并入)放行");
+  eqN(checkRequirementMining({
+    ctxText: ctx(["- **真实需求**: 同行概要:", "  - 子项一", "  - 子项二", "- **谁消费**:", "  - 维护者", "  - 使用方", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到", "- **来源**: 用户原话「嵌套列表」"]),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-6 同行概要+嵌套列表与空同行+嵌套列表放行");
+  eqN(checkRequirementMining({
+    ctxText: ["<mining>", "### REQ-51 第一节", ...full, "</mining>", "", "中间散文说明", "", "<mining>", "### REQ-52 第二节", ...full, "</mining>"].join("\n"),
+    reqs: [{ id: "REQ-51" }, { id: "REQ-52" }],
+  }).length, 0, "39R1-w04-7 多个 <mining> 节合并读取放行");
+  eqN(checkRequirementMining({
+    ctxText: ["<domain>", "前文散文提及 `<mining>` 与 `</mining>`，也提到没有 <mining> 节的老项目豁免。", "</domain>", "", ...ctx(full).split("\n")].join("\n"),
+    reqs: [{ id: "REQ-51" }],
+  }).length, 0, "39R1-w04-8 前文散文提及标签不误抓(按真标签对切)");
+  // W-01: 官方 context.md 模板原文过自家门(含反证:查不存在 REQ-999 必红,证非静默豁免)
+  const ctxTemplatePath = fileURLToPath(new URL("../../mm-gsd-plan/templates/context.md", import.meta.url));
+  const ctxTemplateText = readFileSync(ctxTemplatePath, "utf8");
+  eqN(checkRequirementMining({ ctxText: ctxTemplateText, reqs: [{ id: "REQ-51" }] }).length, 0, "39R1-w01-1 官方 templates/context.md 原文过 checkRequirementMining 零问题");
+  eqN(checkRequirementMining({ ctxText: ctxTemplateText, reqs: [{ id: "REQ-999" }] }).some((p) => p.message.includes("REQ-999")), true, "39R1-w01-2 官方模板反证:查 REQ-999 判红(证真走解析而非静默豁免)");
   rmSync(root, { recursive: true, force: true });
 }
 
