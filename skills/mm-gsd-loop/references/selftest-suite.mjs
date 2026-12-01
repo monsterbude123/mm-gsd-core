@@ -391,20 +391,30 @@ export function runDecisionScopeCases({ eqN }) {
   eqN([new Set(ids).size, rev(mixed).length].join(","), "3,3", "decscope-4 三条契约同一口径(3 条决策各报一条缺标记,散文行不加第 4 条)");
 }
 
-/** 深挖需求门用例组(28-07,R-29):四问核对真调 checkRequirementMining,豁免两套口径各一条 */
+/** 深挖需求门用例组(28-07,R-29;39-01,REQ-82):五行(四问+来源)核对真调 checkRequirementMining,豁免两套口径各一条 */
 export function runRequirementMiningCases({ eqN }) {
   const ctx = (rows) => ["<mining>", "### REQ-51 夹具"].concat(rows).concat(["</mining>"]).join("\n");
-  const full = ["- **真实需求**: 有人在动作", "- **谁消费**: 人看", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到"];
+  const q4 = ["- **真实需求**: 有人在动作", "- **谁消费**: 人看", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到"];
+  const full = q4.concat(["- **来源**: 用户原话「有人在动作」"]);
   const p1 = checkRequirementMining({ ctxText: ctx(full), reqs: [{ id: "REQ-51" }] });
-  eqN(p1.length, 0, "mining-1 四问齐全 → 0 条问题");
-  const p2 = checkRequirementMining({ ctxText: ctx(["- **真实需求**: 有人在动作", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到"]), reqs: [{ id: "REQ-51" }] });
+  eqN(p1.length, 0, "mining-1 五行(四问+来源)齐全 → 0 条问题");
+  const p2 = checkRequirementMining({ ctxText: ctx(["- **真实需求**: 有人在动作", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到", "- **来源**: 用户原话「测试」"]), reqs: [{ id: "REQ-51" }] });
   eqN(p2.length >= 1 && p2[0].message.includes("谁消费"), true, "mining-2 缺谁消费 → 判红且点名");
   const p3 = checkRequirementMining({ ctxText: ctx(["- **真实需求**: 有人在动作"]), reqs: [{ id: "REQ-51" }, { id: "REQ-52" }] });
   eqN(p3.some((p) => p.message.includes("REQ-52") && p.message.includes("没有深挖块")), true, "mining-3 缺整块 → 判红点名 REQ-52");
-  const p4 = checkRequirementMining({ ctxText: ctx(["- **真实需求**: ", "- **谁消费**: 人看", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到"]), reqs: [{ id: "REQ-51" }] });
+  const p4 = checkRequirementMining({ ctxText: ctx(["- **真实需求**: ", "- **谁消费**: 人看", "- **什么时候会废**: 没人用", "- **做完长什么样**: 看得到", "- **来源**: 用户原话「测试」"]), reqs: [{ id: "REQ-51" }] });
   eqN(p4.some((p) => p.message.includes("真实需求")), true, "mining-4 答案为空 → 判红");
   const p5 = checkRequirementMining({ ctxText: "没有 <mining> 节的旧 CONTEXT", reqs: [{ id: "REQ-51" }] });
   eqN(p5.length, 0, "mining-5 无 <mining> 节 → 豁免");
+  // ---- 39-01(REQ-82/D-01)五行来源字段孪生:缺来源红/非法前缀红/三前缀各认一条/既有项目豁免保留 ----
+  const p8 = checkRequirementMining({ ctxText: ctx(q4), reqs: [{ id: "REQ-51" }] });
+  eqN(p8.some((p) => p.message.includes("来源") && p.fix.includes("用户原话") && p.fix.includes("文档:") && p.fix.includes("既有决策:")), true, "mining-8 缺来源行 → 判红并给三选一指引");
+  const p9 = checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: agent 自己猜的"])), reqs: [{ id: "REQ-51" }] });
+  eqN(p9.some((p) => p.message.includes("来源") && p.fix.includes("用户原话") && p.fix.includes("文档:") && p.fix.includes("既有决策:")), true, "mining-9 来源前缀不合法 → 判红并给三选一指引");
+  eqN(checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 用户原话「小步快跑」"])), reqs: [{ id: "REQ-51" }] }).length, 0, "mining-10a 来源前缀 用户原话 → 通过");
+  eqN(checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 文档:specs/prd.md"])), reqs: [{ id: "REQ-51" }] }).length, 0, "mining-10b 来源前缀 文档: → 通过");
+  eqN(checkRequirementMining({ ctxText: ctx(q4.concat(["- **来源**: 既有决策:D-01"])), reqs: [{ id: "REQ-51" }] }).length, 0, "mining-10c 来源前缀 既有决策: → 通过");
+  eqN(checkRequirementMining({ ctxText: "<decisions>\n### [D-01] reversible — 既有项目\n</decisions>", reqs: [{ id: "REQ-51" }, { id: "REQ-52" }] }).length, 0, "mining-11 既有项目豁免保留:无 <mining> 节的多 REQ CONTEXT 仍 0 条问题");
   const root = mkdtempSync(join(tmpdir(), "mm-gsd-mining-"));
   mkdirSync(join(root, ".planning"), { recursive: true });
   writeFileSync(join(root, ".planning", "REQUIREMENTS.md"), "- REQ-51: 活需求\n- REQ-52: baseline 已交付(baseline 0.7.0)\n");

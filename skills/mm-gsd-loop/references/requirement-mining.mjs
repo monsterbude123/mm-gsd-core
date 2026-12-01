@@ -1,5 +1,5 @@
-// 深挖需求机器门(28-07,D-13/REQ-63):discuss 落 REQ 前必须先答四问,答案进 CONTEXT 的 <mining> 节。
-// 判据对象是 28-CONTEXT <mining> 节的既有形状:### REQ-N 块 + 四个固定标签行。
+// 深挖需求机器门(28-07,D-13/REQ-63;39-01,D-01/REQ-82):discuss 落 REQ 前必须先答四问并标明来源,答案进 CONTEXT 的 <mining> 节。
+// 判据对象是 CONTEXT <mining> 节的既有形状:### REQ-N 块 + 五个固定标签行(四问 + 来源)。
 // 豁免两套口径照 checkReqCoverage(:214/:233):REQUIREMENTS.md 标 (baseline 的行、req-ledger 已处置的 REQ。
 // 返回问题数组(不靠回调报错),契约同 template-gates 的 validateInstance 一族。
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { parseReqLedger, reqState } from "./req-ledger.mjs";
 
 const QUESTIONS = ["真实需求", "谁消费", "什么时候会废", "做完长什么样"];
+const SOURCE_PREFIXES = ["用户原话", "文档:", "既有决策:"];
+const SOURCE_HINT = "用户原话 / 文档:<ref> / 既有决策:<D-NN>(三选一)";
 
 function miningBlocks(ctxText) {
   const a = ctxText.indexOf("<mining>");
@@ -23,7 +25,7 @@ function miningBlocks(ctxText) {
   return blocks;
 }
 
-/** 四问核对:ctxText 的 <mining> 节里,reqs 每条 REQ 都要有一块且四问各有一行非空答案 */
+/** 五行核对(四问+来源):ctxText 的 <mining> 节里,reqs 每条 REQ 都要有一块,四问各有一行非空答案且来源行非空并命中三前缀之一 */
 export function checkRequirementMining({ ctxText, reqs }) {
   const problems = [];
   const blocks = miningBlocks(ctxText);
@@ -34,8 +36,8 @@ export function checkRequirementMining({ ctxText, reqs }) {
     const block = byId.get(id);
     if (!block) {
       problems.push({
-        message: `${id} 在 <mining> 节里没有深挖块(### ${id} <短标题>)—— 落 REQ 前先答四问`,
-        fix: `在 CONTEXT 的 <mining> 节补一块:### ${id} <短标题>,四个标签行各写一行答案`,
+        message: `${id} 在 <mining> 节里没有深挖块(### ${id} <短标题>)—— 落 REQ 前先答四问并标来源`,
+        fix: `在 CONTEXT 的 <mining> 节补一块:### ${id} <短标题>,四问标签行与 - **来源**: ${SOURCE_HINT}`,
       });
       continue;
     }
@@ -48,6 +50,19 @@ export function checkRequirementMining({ ctxText, reqs }) {
           fix: `在 <mining> 节的 ### ${id} 块里补一行 - **${q}**: <答案>`,
         });
       }
+    }
+    const sm = block.lines.map((l) => l.match(/^\s*-\s*\*\*来源\*\*:\s*(.*)$/m)).find(Boolean);
+    const sval = sm && sm[1] ? sm[1].trim() : "";
+    if (!sval) {
+      problems.push({
+        message: `${id} 缺 来源 —— 深挖五行(四问+来源)必须标明答案出处`,
+        fix: `在 <mining> 节的 ### ${id} 块里补一行 - **来源**: ${SOURCE_HINT}`,
+      });
+    } else if (!SOURCE_PREFIXES.some((p) => sval.startsWith(p))) {
+      problems.push({
+        message: `${id} 的 来源 前缀不合法(${sval}) —— 必须命中三前缀之一(${SOURCE_PREFIXES.join(" / ")})`,
+        fix: `在 <mining> 节的 ### ${id} 块里改为 - **来源**: ${SOURCE_HINT}`,
+      });
     }
   }
   return problems;
@@ -104,6 +119,6 @@ export function checkRequirementMiningAll({ root, report }) {
       pass = false;
     }
   }
-  if (pass) report.pass("有 <mining> 节的 CONTEXT 四问齐全,无 <mining> 节的老 CONTEXT 已豁免");
+  if (pass) report.pass("有 <mining> 节的 CONTEXT 五行(四问+来源)齐全,无 <mining> 节的老 CONTEXT 已豁免");
   return pass;
 }
