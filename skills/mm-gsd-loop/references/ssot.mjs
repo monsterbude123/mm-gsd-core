@@ -61,7 +61,8 @@ export function staleContracts(mirror, planningDir) {
 
 /**
  * frontmatter kv 解析 —— 逐字照抄 gsd-state-check.mjs 的 frontmatter()(REQ-67 唯一实现):
- * 键字符集 [A-Za-z_][\w-]*;必须有闭合 ---;行尾注释只在值不以引号开头时剥;
+ * 键字符集 [A-Za-z_][\w-]*,键名大小写不敏感(B-02);必须有闭合 ---;
+ * 引号值剥闭合引号后的行尾 # 注释(保留引号内 #),非引号值剥第一个 # 后注释;
  * 剥引号(issue #20)。文本入参版;文件版见 parseFrontmatterFile。
  */
 export function parseFrontmatterRaw(text) {
@@ -71,13 +72,20 @@ export function parseFrontmatterRaw(text) {
   for (const line of m[1].split(/\r?\n/)) {
     const kv = line.match(/^([A-Za-z_][\w-]*):\s*(.*)$/);
     if (!kv) continue;
-    // 行尾注释:值本身不含 # 时才剥(commits: 3  # 说明 → "3")
     let v = kv[2].trim();
-    const hash = v.indexOf("#");
-    if (hash > 0 && !/^["']/.test(v)) v = v.slice(0, hash).trim();
-    // 剥引号(issue #20):active_phase: "33" ⇒ "33"(不带引号)—— 同一包内 worktree-view 已剥,此处补齐口径
-    v = v.replace(/^["']|["']$/g, "");
-    out[kv[1]] = v;
+    // B-02: 引号值也剥闭合引号后的行尾注释(tier: "L3" # 锁全环 → "L3",保留引号内 #)
+    const qm = v.match(/^(["'])(.*?)\1\s*(?:#.*)?$/);
+    if (qm) {
+      v = qm[2];
+    } else {
+      // 行尾注释:值本身不含 # 时才剥(commits: 3  # 说明 → "3")
+      const hash = v.indexOf("#");
+      if (hash > 0 && !/^["']/.test(v)) v = v.slice(0, hash).trim();
+      // 剥引号(issue #20):active_phase: "33" ⇒ "33"(不带引号)—— 同一包内 worktree-view 已剥,此处补齐口径
+      v = v.replace(/^["']|["']$/g, "");
+    }
+    // B-02: 键名大小写不敏感(Tier:/TIER: 与 tier: 同义,与 parsePlanFile/planWiringFromText 口径一致)
+    out[kv[1].toLowerCase()] = v;
   }
   return out;
 }

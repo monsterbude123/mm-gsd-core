@@ -18,6 +18,8 @@ import { phaseHealth } from "./telemetry-aggregate.mjs";
 import { checkRoutes, routeSection, pointerCard, reviewerCard, buildRouteBrief } from "./agent-routing.mjs";
 import { depsFromPlanText, deriveWaves } from "./worktree-view.mjs";
 import { checkPlanQuality, SIZE_EXEMPT } from "./plan-review-gate.mjs";
+import { parseFrontmatterRaw } from "./ssot.mjs";
+import { resolveTier } from "./state-derive.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -878,4 +880,94 @@ export function runStateDeriveCases({ eqN }) {
   const none = runT(l2files("", ""));
   eqN(msgs(none, "errors").some((m) => m.includes("预审结论")), true, "tier-none-a 无声明 → L3:预审门照跑(缺省路径零漂移)");
   eqN(msgs(none, "warnings").some((m) => m.includes("SHIP")), true, "tier-none-b 无声明 → L3:SHIP 缺席黄照报(缺省路径零漂移)");
+
+  // ---- 38-R1 对抗审查孪生断言(I-024: B-01 / B-02 / B-06 / B-07 四 BLOCKER 攻击形状常驻自测) ----
+  const runPlanCli = (files, args) => {
+    const d = mkdtempSync(join(tmpdir(), "mm-gsd-38r1-"));
+    const p = join(d, ".planning");
+    mkdirSync(p, { recursive: true });
+    writeFileSync(join(d, "a.mjs"), "export const a = 1;\n");
+    writeFileSync(join(d, "b.mjs"), "export const b = 2;\n");
+    writeFileSync(join(d, "test.js"), "console.log(\"ok\");\n");
+    for (const [n, c] of Object.entries(files)) writeFileSync(join(p, n), c);
+    const env = { ...process.env, GSD_TELEMETRY: "0", GSD_SANDBOX: "1", GSD_PROJECT_DIR: "", GIT_DIR: "no-such-git-dir" };
+    let res;
+    try { res = { code: 0, out: execFileSync(process.execPath, [checker, ...args], { cwd: d, encoding: "utf8", stdio: "pipe", env }) }; }
+    catch (e) { res = { code: e.status ?? 1, out: String(e.stdout || "") + String(e.stderr || "") }; }
+    rmSync(d, { recursive: true, force: true });
+    return res;
+  };
+  const mkPlan95 = (num, file, tierLine = "") => `---\nphase: "95"\nplan: "${num}"\ngoal: 夹具计划:验证 38-R1 档位门禁\nrollback: 删掉夹具即可\nfiles_modified:\n  - ${file}\ndepends_on: []\nwave: 1${tierLine}\n---\n\n# 95-${num} PLAN\n\n### T1 改常量\n\n- **files**: ${file}\n- **read_first**: ${file}\n- **action**: 修改 ${file} 常量并跑测试。\n- **verify**: node test.js\n- **fails_when**: 测试退出码非 0(输出无 ok)\n- **done**: 测试输出 ok\n`;
+  const PC95_01 = "---\nstatus: passed\nplan: \"95-01\"\nblockers: 0\nwarnings: 0\n---\n";
+  // B-01 复现 1: --plan-check 下 STATE 锁 L3 + 两张未收口 PLAN 写 tier: L2(无收敛工件)→ 判降档红且收敛门照拦
+  const b01a = runPlanCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\ntier: L3\n---\n",
+    "95-01-PLAN.md": mkPlan95("01", "a.mjs", "\ntier: L2"),
+    "95-02-PLAN.md": mkPlan95("02", "b.mjs", "\ntier: L2"),
+    "95-01-PLAN-CHECK.md": PC95_01,
+  }, ["--plan-check", ".planning/95-01-PLAN.md"]);
+  eqN(b01a.code, 1, "38R1-b01-1a --plan-check STATE锁L3+PLAN L2: 退出码非0(锁不可绕)");
+  eqN(b01a.out.includes("降档需改 STATE"), true, "38R1-b01-1b --plan-check STATE锁L3+PLAN L2: 报降档红");
+  eqN(b01a.out.includes("[REVIEW-CONVERGENCE]"), true, "38R1-b01-1c --plan-check STATE锁L3+PLAN L2: 收敛门照拦(不被 PLAN L2 绕过)");
+  // B-01 复现 2: --plan-check 下 STATE 声明 L2 + 两张缺省票(无 tier)→ 继承 L2 免收敛门,不误杀
+  const b01b = runPlanCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\ntier: L2\n---\n",
+    "95-01-PLAN.md": mkPlan95("01", "a.mjs", ""),
+    "95-02-PLAN.md": mkPlan95("02", "b.mjs", ""),
+    "95-01-PLAN-CHECK.md": PC95_01,
+  }, ["--plan-check", ".planning/95-01-PLAN.md"]);
+  eqN(b01b.code, 0, "38R1-b01-2a --plan-check STATE L2+缺省票: 不误杀,退出码0");
+  eqN(b01b.out.includes("[REVIEW-CONVERGENCE]"), false, "38R1-b01-2b --plan-check STATE L2+缺省票: 继承L2豁免收敛门");
+  // B-01 复现 3: --plan 体检模式下 STATE 锁 L3 + PLAN 写 tier: L2 → 全程检降档判红
+  const b01c = runPlanCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\ntier: L3\n---\n",
+    "95-01-PLAN.md": mkPlan95("01", "a.mjs", "\ntier: L2"),
+  }, ["--plan", ".planning/95-01-PLAN.md"]);
+  eqN(b01c.code, 1, "38R1-b01-3a --plan STATE锁L3+PLAN L2: 退出码非0(--plan全程检降档)");
+  eqN(b01c.out.includes("降档需改 STATE"), true, "38R1-b01-3b --plan STATE锁L3+PLAN L2: 报降档红");
+
+  // B-02 攻击形状 1: STATE 非法值 L9 ≠ 未声明 → fail-closed 锁 L3 + 黄条提示,拦 PLAN L2 降档且 SHIP 黄照报
+  const b02Bad = runT(l2files("\ntier: L9", "\ntier: L2"));
+  eqN(msgs(b02Bad, "errors").some((m) => m.includes("降档需改 STATE")), true, "38R1-b02-1a STATE非法值L9 ≠ 未声明: fail-closed锁L3并拦PLAN L2降档");
+  eqN(msgs(b02Bad, "errors").some((m) => m.includes("预审结论")), true, "38R1-b02-1b STATE非法值L9: 走L3预审门不放水");
+  eqN(msgs(b02Bad, "warnings").some((m) => m.includes("STATE.md") && m.includes("非法")), true, "38R1-b02-1c STATE非法值L9: 出黄条提示非法值");
+  eqN(msgs(b02Bad, "warnings").some((m) => m.includes("SHIP")), true, "38R1-b02-1d STATE非法值L9: resolveTier亦fail-closed锁L3(SHIP黄照报)");
+  // B-02 攻击形状 2: 引号值 + 行尾 # 注释(tier: "L3" # 锁全环)→ 正确剥注释认 L3,不 fail-open
+  const b02Quote = runT(l2files('\ntier: "L3" # 锁全环', "\ntier: L2"));
+  eqN(msgs(b02Quote, "errors").some((m) => m.includes("降档需改 STATE")), true, "38R1-b02-2a 引号+行尾注释 tier:\"L3\" # 锁全环 正确解析为L3并拦降档");
+  eqN(msgs(b02Quote, "warnings").some((m) => m.includes("非法")), false, "38R1-b02-2b 引号+行尾注释 剥注释后为合法L3(不出非法黄条)");
+  const b02Fm = parseFrontmatterRaw('---\nTier: \'L3\' # single\ngoal: "fix #24" # note\n---\n');
+  eqN(`${b02Fm.tier}|${b02Fm.goal}`, "L3|fix #24", "38R1-b02-2c parseFrontmatterRaw 单引号剥注释+引号内#保留+大写键归一");
+  // B-02 攻击形状 3: 大写键 Tier: L3 → 键名大小写不敏感,STATE 锁生效
+  const b02Cap = runT(l2files("\nTier: L3", "\ntier: L2"));
+  eqN(msgs(b02Cap, "errors").some((m) => m.includes("降档需改 STATE")), true, "38R1-b02-3a 大写键 Tier: L3 识别为STATE锁并拦PLAN L2降档");
+
+  // B-06 攻击形状: L1 是最轻档必须比 L2 更宽(预审门 + SHIP 黄 + --plan-check 收敛门全部豁免)
+  const b06L1 = runT(l2files("\ntier: L1", ""));
+  eqN(msgs(b06L1, "errors").length, 0, "38R1-b06-1a L1比L2更宽: 预审门按严格度豁免(不再被 !==L2 误杀)");
+  eqN(msgs(b06L1, "warnings").length, 0, "38R1-b06-1b L1比L2更宽: SHIP黄条按严格度豁免(不再被 !==L2 误杀)");
+  const b06Pc = runPlanCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\ntier: L1\n---\n",
+    "95-01-PLAN.md": mkPlan95("01", "a.mjs", ""),
+    "95-02-PLAN.md": mkPlan95("02", "b.mjs", ""),
+    "95-01-PLAN-CHECK.md": PC95_01,
+  }, ["--plan-check", ".planning/95-01-PLAN.md"]);
+  eqN(b06Pc.code === 0 && !b06Pc.out.includes("[REVIEW-CONVERGENCE]"), true, "38R1-b06-2 --plan-check STATE L1多票: 严格度豁免收敛门");
+
+  // B-07 攻击形状: 多 PLAN 混合档取严格度最大值,消除文件名顺序依赖,非法值不放行降档
+  eqN(`${resolveTier({}, [{ tier: "L1" }, { tier: "L3" }])}/${resolveTier({}, [{ tier: "L3" }, { tier: "L1" }])}`, "L3/L3", "38R1-b07-1a resolveTier 混合L1+L3两序皆取严格度最大L3");
+  eqN(`${resolveTier({}, [{ tier: "L1" }, { tier: "L2" }])}/${resolveTier({}, [{ tier: "L2" }, { tier: "L1" }])}`, "L2/L2", "38R1-b07-1b resolveTier 混合L1+L2两序皆取严格度最大L2");
+  eqN(`${resolveTier({}, [{ tier: "L9" }, { tier: "L1" }])}/${resolveTier({}, [{ tier: "L1" }, { tier: "L9" }])}`, "L3/L3", "38R1-b07-1c resolveTier 非法L9+合法L1两序皆fail-closed取L3(不放行降档)");
+  const mixFiles = (t1, t2) => ({
+    "STATE.md": "---\nstatus: completed\nactive_phase: \"96\"\n---\n",
+    "96-CONTEXT.md": CTX96,
+    "96-01-PLAN.md": `---\nphase: "96"\nplan: "01"\ntier: ${t1}\n---\n\n## T1\n`,
+    "96-02-PLAN.md": `---\nphase: "96"\nplan: "02"\ntier: ${t2}\n---\n\n## T1\n`,
+    "96-01-SUMMARY.md": "---\nphase: \"96\"\nplan: \"01\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n\u5939\u5177\n",
+    "96-02-SUMMARY.md": "---\nphase: \"96\"\nplan: \"02\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n\u5939\u5177\n",
+    "96-VERIFICATION.md": VER96,
+  });
+  const b07A = runT(mixFiles("L1", "L3"));
+  const b07B = runT(mixFiles("L3", "L1"));
+  eqN(msgs(b07A, "warnings").some((m) => m.includes("SHIP")) && msgs(b07B, "warnings").some((m) => m.includes("SHIP")), true, "38R1-b07-2 端到端多PLAN混合档两序一致: L1+L3与L3+L1皆按L3报SHIP黄(消除文件名顺序依赖)");
 }

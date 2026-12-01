@@ -91,7 +91,7 @@ function die(message, fix) {
 // ---- 极简 frontmatter 解析(不引 YAML 依赖);剥行尾 # 注释,否则模板照抄即报错 ----
 // REQ-67:实现唯一化 —— 逻辑住 references/ssot.mjs(contractFrontmatter);
 // REQ-68:STATE/PLAN 走 format-aware 读(镜像新鲜用 JSON,陈旧回落 Markdown)。
-const { contractFrontmatter, normalizeTier, parsePlanFrontmatter } = await import("../references/ssot.mjs");
+const { contractFrontmatter, parsePlanFrontmatter } = await import("../references/ssot.mjs");
 function frontmatter(path) {
   return contractFrontmatter(join(root, ".planning"), path);
 }
@@ -100,7 +100,7 @@ function frontmatter(path) {
 // 模糊措辞让机器无法判断并行冲突。两条正则的唯一实现住 references/state-derive.mjs
 // (REQ-69 收拢:此前主脚本与 gate-selftest 各持一份字面量 —— 两份必然走偏,phase 32 同一课);
 // #6/#7 的坑注释随常量住在唯一定义点,用例与理由见 references/gate-selftest.mjs。
-const { VAGUE_FILE, DEP_RE, resolveTier } = await import("../references/state-derive.mjs");
+const { VAGUE_FILE, DEP_RE, ROUTE_TIERS, resolveTier, effectiveTier, warnInvalidStateTier, reportPlanTierIssues } = await import("../references/state-derive.mjs");
 // 「无 / none」是"没有依赖"的写法,中文 STATE.md 实际都这么写。
 // 不过滤就会报「phase 01 依赖了不存在的 phase 无」。
 const splitDeps = (raw) => raw.split(/[,\s]+/).map(unquote)
@@ -231,6 +231,9 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
   // 那张票自己的检查跑在历史工件上,恒红 = 门禁报废,不是严(见 ticket-alive.mjs 的 T-13)。
   const { readSummaries, ticketsCovered } = await import("../references/ticket-alive.mjs");
   const summaries = readSummaries(root);
+  // B-01/B-02: --plan / --plan-check 统一读 STATE frontmatter 喂给 effectiveTier(降档判红 + 非法值黄条)
+  const stateFmForPlan = existsSync(P("STATE.md")) ? (frontmatter(P("STATE.md")) ?? {}) : {};
+  warnInvalidStateTier(stateFmForPlan, w);
   let skippedDone = 0;
   for (const rel of targets) {
     const path = resolve(rel);
@@ -240,6 +243,7 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
     const parsed = parsePlanFile(txt);
     const name = rel.split(/[\\/]/).pop();
     const relForCtx = dirname(rel);
+    const et = effectiveTier(fm, stateFmForPlan);
     // R 票(点修票,phase 21 D-06):修既有真相,不是新研究;串行修复不进并行面。
     // wave 可空不判红 —— --plan 本就不校验 wave(wave 只在 --phases 波次计算与 exec 的 wave-check 里用),
     // R 票是原 phase 收尾后的串行补票,不进波次批闸(wave-check 只收 NN-<数字>-PLAN.md)。
@@ -247,6 +251,8 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
     // 预审工件(只有 --plan-check 判):显式校验问的是「现在能不能开工」,不是「合不合规」。
     // 判定住在 references/plan-ready.mjs —— 主脚本只留接线。
     if (PLAN_CHECK) {
+      // B-01: --plan-check 全程检降档与非法 tier(收口不豁免 --plan-check)
+      reportPlanTierIssues({ name, et, err: e, warn: w });
       const pr = await import("../references/plan-ready.mjs");
       // phaseNo 在本循环下游才声明(TDZ)——这里就地从文件名取 phase
       const convPhase = (name.match(/^(\d+)/) || [])[1] ?? "";
@@ -263,8 +269,8 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
       if (superseded) {
         w(`[REVIEW-CONVERGENCE] phase ${convPhase} 预审收敛在位(round ${conv.latest.round},status ${conv.latest.status})—— 票级预审由 phase 收敛取代`);
         if (conv.stalled) e(conv.stalledMsg + " 停滞,转人", "拿收敛清单拍板:Proceed(把判断项归 Deferred 带进施工)或 Manual review");
-      // tier: L2 免多票强制收敛(REQ-73,phase 35):L2 常规迭代免 phase 级预审收敛要求(值解析住 ssot.mjs)
-      } else if (Number(convPhase) >= pr.PHASE_CONVERGENCE_REQUIRED_FROM && unclosedSamePhase >= 2 && normalizeTier(fm.tier) !== "L2") {
+      // B-01/B-06: 消费 effectiveTier 并按严格度序比较(L1<L2<L3),仅 L3 要求多票强制收敛,L1/L2 豁免
+      } else if (Number(convPhase) >= pr.PHASE_CONVERGENCE_REQUIRED_FROM && unclosedSamePhase >= 2 && ROUTE_TIERS[et.tier] >= ROUTE_TIERS.L3) {
         e(`[REVIEW-CONVERGENCE] phase ${convPhase} 缺 phase 级预审收敛工件(<${convPhase}-REVIEW-CONVERGENCE.md>)—— ${pr.PHASE_CONVERGENCE_REQUIRED_FROM} 起 ${unclosedSamePhase} 张未收口票按 phase 一次预审(一个预算一份清单)`, "预审结论落盘为 phase 级收敛工件(round/new_judgment/open_judgment)再跑本命令");
       }
       const rr = pr.checkPlanReady({ planPath: path }, { superseded, phaseDir: dirname(path), phase: convPhase });
@@ -351,6 +357,8 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
     }
 
     // ---- frontmatter 契约 ----
+    // B-01: --plan 模式检降档与非法 tier(--plan-check 已在上面检过,避免重复报)
+    if (!PLAN_CHECK) reportPlanTierIssues({ name, et, err: e, warn: w });
     if (!fm.goal) e(`${name}: 缺 goal`, "写成结果形一句话(做完之后用户能做到什么),不是任务形");
     if (!fm.rollback) w(`${name}: 缺 rollback`, "补一句这个 phase 怎么回退");
     if (!parsed.files.length) e(`${name}: 缺 files_modified`, "列出精确路径(新增/修改/删除全清单);它是并行的安全契约,也是拆票预算的依据");
