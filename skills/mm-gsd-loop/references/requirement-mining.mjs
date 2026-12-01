@@ -2,9 +2,10 @@
 // 判据对象是 CONTEXT <mining> 节的既有形状:### REQ-N 块 + 五个固定标签行(四问 + 来源)。
 // 豁免两套口径照 checkReqCoverage(:214/:233):REQUIREMENTS.md 标 (baseline 的行、req-ledger 已处置的 REQ。
 // 返回问题数组(不靠回调报错),契约同 template-gates 的 validateInstance 一族。
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseReqLedger, reqState } from "./req-ledger.mjs";
+import { listPlanningArtifacts } from "./ssot.mjs";
 
 const QUESTIONS = ["真实需求", "谁消费", "什么时候会废", "做完长什么样"];
 const SOURCE_PREFIXES = ["用户原话", "文档:", "既有决策:"];
@@ -276,14 +277,14 @@ export function checkRequirementMining({ ctxText, reqs }) {
   return problems;
 }
 
-/** 本 phase 票 covers 的 REQ 号并集,剔两类:REQUIREMENTS.md 标 (baseline 的、req-ledger 已处置的(照 checkReqCoverage 的两套豁免) */
+/** 本 phase 票 covers 的 REQ 号并集(38-R2 认双布局:root + phases/<dir>/),剔两类:REQUIREMENTS.md 标 (baseline 的、req-ledger 已处置的 */
 export function phaseReqs(root, phase) {
   const pdir = join(root, ".planning");
   const reqs = new Set();
-  let files = [];
-  try { files = readdirSync(pdir).filter((f) => f.startsWith(phase + "-") && f.endsWith("-PLAN.md")); } catch { return []; }
-  for (const f of files) {
-    const txt = readFileSync(join(pdir, f), "utf8");
+  const { items } = listPlanningArtifacts(pdir, (f) => f.startsWith(phase + "-") && f.endsWith("-PLAN.md"));
+  if (!items.length) return [];
+  for (const item of items) {
+    const txt = readFileSync(item.path, "utf8");
     for (const line of txt.split(/\r?\n/)) {
       const m = line.match(COVERS_FIELD_RE);
       if (m && m[1].toLowerCase() === "covers") {
@@ -317,20 +318,24 @@ export function phaseReqs(root, phase) {
   return [...reqs];
 }
 
-/** mmc health 的接线入口:只对含 <mining> 节(或畸形 mining 标签)的 CONTEXT 判(真老项目豁免),每条问题 report.fail 一行 */
+/** mmc health 的接线入口(38-R2 认双布局:root + phases/<dir>/,同名并存判红):只对含 <mining> 节(或畸形 mining 标签)的 CONTEXT 判(真老项目豁免),每条问题 report.fail 一行 */
 export function checkRequirementMiningAll({ root, report }) {
   const pdir = join(root, ".planning");
-  let ctxFiles = [];
-  try { ctxFiles = readdirSync(pdir).filter((f) => f.endsWith("-CONTEXT.md")); } catch { ctxFiles = []; }
+  const { items: ctxItems, conflicts: ctxConflicts } = listPlanningArtifacts(pdir, (f) => f.endsWith("-CONTEXT.md"));
+  const { conflicts: planConflicts } = listPlanningArtifacts(pdir, (f) => f.endsWith("-PLAN.md"));
   let pass = true;
-  for (const f of ctxFiles) {
-    const ctxText = readFileSync(join(pdir, f), "utf8");
+  for (const c of [...ctxConflicts, ...planConflicts]) {
+    report.fail(`${c.name} 在双布局并存(${c.paths.join(" 与 ")}) —— 同票/同工件两处并存属结构冲突,不做静默合并 —— 删除多余副本,只保留 root 或 phases/<dir>/ 其一`);
+    pass = false;
+  }
+  for (const item of ctxItems) {
+    const ctxText = readFileSync(item.path, "utf8");
     if (!parseMiningSections(ctxText).hasMining) continue; // 老项目豁免(散文提及不算节,注释包裹/畸形标签照判)
-    const phase = f.split("-")[0];
+    const phase = item.name.split("-")[0];
     const reqs = phaseReqs(root, phase);
     const problems = checkRequirementMining({ ctxText, reqs: reqs.map((id) => ({ id })) });
     for (const p of problems) {
-      report.fail(f + ": " + p.message + " —— " + p.fix);
+      report.fail(item.rel + ": " + p.message + " —— " + p.fix);
       pass = false;
     }
   }

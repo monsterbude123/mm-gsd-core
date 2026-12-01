@@ -10,7 +10,7 @@ import { checkCoreBoundary } from "./core-boundary.mjs";
 import { checkWebTemplateJs } from "./web-template-gate.mjs";
 import { checkUpdateScenarios, parseInstallTarget } from "./update-gate.mjs";
 import { cmpVersion, pickCoverAction, pickUpdateAction } from "./update-resolve.mjs";
-import { checkRequirementMining, phaseReqs } from "./requirement-mining.mjs";
+import { checkRequirementMining, checkRequirementMiningAll, phaseReqs } from "./requirement-mining.mjs";
 import { checkPhaseCoverage, checkReversibility } from "./decision-gates.mjs";
 import { checkTicketPremises } from "./verification-gates.mjs";
 import { staleDecisions, coveredDecisions, phaseCovered, staleNote, planExists, runDecisionContracts, checkPlanCheckArtifacts } from "./ticket-alive.mjs";
@@ -1072,4 +1072,83 @@ export function runStateDeriveCases({ eqN }) {
   const b07A = runT(mixFiles("L1", "L3"));
   const b07B = runT(mixFiles("L3", "L1"));
   eqN(msgs(b07A, "warnings").some((m) => m.includes("SHIP")) && msgs(b07B, "warnings").some((m) => m.includes("SHIP")), true, "38R1-b07-2 端到端多PLAN混合档两序一致: L1+L3与L3+L1皆按L3报SHIP黄(消除文件名顺序依赖)");
+
+  // ---- 38-R2(I-024 B-03): phases/<dir>/ 双布局视野孪生(tier 升/降档、mining 缺来源判红、root 零漂移、双处并存判红) ----
+  const runDualCli = (files, args) => {
+    const d = mkdtempSync(join(tmpdir(), "mm-gsd-dual-"));
+    const p = join(d, ".planning");
+    mkdirSync(p, { recursive: true });
+    writeFileSync(join(d, "a.mjs"), "export const a = 1;\n");
+    writeFileSync(join(d, "b.mjs"), "export const b = 2;\n");
+    writeFileSync(join(d, "test.js"), "console.log(\"ok\");\n");
+    for (const [n, c] of Object.entries(files)) {
+      const full = join(p, n);
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, c);
+    }
+    const env = { ...process.env, GSD_TELEMETRY: "0", GSD_SANDBOX: "1", GSD_PROJECT_DIR: "", GIT_DIR: "no-such-git-dir" };
+    let res;
+    try { res = { code: 0, out: execFileSync(process.execPath, [checker, ...args], { cwd: d, encoding: "utf8", stdio: "pipe", env }) }; }
+    catch (e) { res = { code: e.status ?? 1, out: String(e.stdout || "") + String(e.stderr || "") }; }
+    rmSync(d, { recursive: true, force: true });
+    return res;
+  };
+  // 方向一: phases/<dir>/ 下 tier 升档与降档全链生效(不再因 readPlanContract 只查 root 而返回 null)
+  const dualUp = runDualCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\ntier: L2\n---\n",
+    "phases/95-demo/95-01-PLAN.md": mkPlan95("01", "a.mjs", "\ntier: L3"),
+    "phases/95-demo/95-02-PLAN.md": mkPlan95("02", "b.mjs", ""),
+    "phases/95-demo/95-01-PLAN-CHECK.md": PC95_01,
+  }, ["--plan-check", ".planning/phases/95-demo/95-01-PLAN.md"]);
+  eqN(dualUp.code, 1, "38R2-dual-1a phases/ 布局 tier 升档 L2→L3: --plan-check 退出码非 0");
+  eqN(dualUp.out.includes("[REVIEW-CONVERGENCE]"), true, "38R2-dual-1b phases/ 布局 tier 升档 L2→L3: 触发收敛门(frontmatter 不再失明)");
+  const dualDown = runDualCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\ntier: L3\n---\n",
+    "phases/95-demo/95-01-PLAN.md": mkPlan95("01", "a.mjs", "\ntier: L2"),
+  }, ["--plan", ".planning/phases/95-demo/95-01-PLAN.md"]);
+  eqN(dualDown.code, 1, "38R2-dual-2a phases/ 布局 tier 降档 L3→L2: --plan 退出码非 0");
+  eqN(dualDown.out.includes("降档需改 STATE"), true, "38R2-dual-2b phases/ 布局 tier 降档 L3→L2: 报降档红");
+
+  // 方向二: phases/<dir>/ 下 mining 缺来源判红(--plan 与 checkRequirementMiningAll 双入口)
+  const plan94 = "---\nphase: \"94\"\nplan: \"01\"\ngoal: 夹具计划:验证 phases/ 下 mining 门\nrollback: 删掉夹具即可\nfiles_modified:\n  - a.mjs\ndepends_on: []\nwave: 1\n---\n\n# 94-01 PLAN\n\n### T1 改常量\n\n- **files**: a.mjs\n- **read_first**: a.mjs\n- **action**: 修改 a.mjs 常量并跑测试。\n- **verify**: node test.js\n- **fails_when**: 测试退出码非 0(输出无 ok)\n- **done**: 测试输出 ok\n- **covers**: REQ-9401\n";
+  const ctx94NoSrc = "---\nphase: \"94\"\n---\n\n<mining>\n### REQ-9401 夹具需求\n- **真实需求**: 验证双布局\n- **谁消费**: 门禁脚本\n- **什么时候会废**: 布局合并后\n- **做完长什么样**: phases/ 下也能判红\n</mining>\n";
+  const ctx94Ok = ctx94NoSrc.replace("</mining>", "- **来源**: 用户原话\n</mining>");
+  const dualMining = runDualCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"94\"\n---\n",
+    "phases/94-demo/94-CONTEXT.md": ctx94NoSrc,
+    "phases/94-demo/94-01-PLAN.md": plan94,
+  }, ["--plan", ".planning/phases/94-demo/94-01-PLAN.md"]);
+  eqN(dualMining.code, 1, "38R2-dual-3a phases/ 布局 mining 缺来源: --plan 退出码非 0");
+  eqN(dualMining.out.includes("缺 来源"), true, "38R2-dual-3b phases/ 布局 mining 缺来源: --plan 报缺来源");
+  const mDir = mkdtempSync(join(tmpdir(), "mm-gsd-dual-mining-"));
+  mkdirSync(join(mDir, ".planning", "phases", "94-demo"), { recursive: true });
+  writeFileSync(join(mDir, ".planning", "phases", "94-demo", "94-CONTEXT.md"), ctx94NoSrc);
+  writeFileSync(join(mDir, ".planning", "phases", "94-demo", "94-01-PLAN.md"), plan94);
+  const mFails = [];
+  const mPass = checkRequirementMiningAll({ root: mDir, report: { fail: (m) => mFails.push(m), pass: () => {} } });
+  eqN(mPass, false, "38R2-dual-4a phases/ 布局 checkRequirementMiningAll 缺来源返回 false");
+  eqN(mFails.some((m) => m.includes("缺 来源")), true, "38R2-dual-4b phases/ 布局 checkRequirementMiningAll 报缺来源");
+  rmSync(mDir, { recursive: true, force: true });
+
+  // 方向三: root 布局行为零漂移 + 双布局同票并存判红(Auto Decision)
+  const rootOk = runDualCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"94\"\n---\n",
+    "94-CONTEXT.md": ctx94Ok,
+    "94-01-PLAN.md": plan94,
+  }, ["--plan", ".planning/94-01-PLAN.md"]);
+  eqN(rootOk.code, 0, "38R2-dual-5a root 布局完整 mining: --plan 退出码 0(零漂移)");
+  const rDir = mkdtempSync(join(tmpdir(), "mm-gsd-root-mining-"));
+  mkdirSync(join(rDir, ".planning"), { recursive: true });
+  writeFileSync(join(rDir, ".planning", "94-CONTEXT.md"), ctx94Ok);
+  writeFileSync(join(rDir, ".planning", "94-01-PLAN.md"), plan94);
+  eqN(checkRequirementMiningAll({ root: rDir, report: { fail: () => {}, pass: () => {} } }), true, "38R2-dual-5b root 布局完整 mining: checkRequirementMiningAll 通过(零漂移)");
+  rmSync(rDir, { recursive: true, force: true });
+
+  const dualConflict = runDualCli({
+    "STATE.md": "---\nstatus: planning\nactive_phase: \"95\"\n---\n",
+    "95-01-PLAN.md": mkPlan95("01", "a.mjs", ""),
+    "phases/95-demo/95-01-PLAN.md": mkPlan95("01", "a.mjs", ""),
+  }, ["--plan", ".planning/95-01-PLAN.md"]);
+  eqN(dualConflict.code, 1, "38R2-dual-6a 同票在 root 与 phases/ 并存: --plan 退出码非 0");
+  eqN(dualConflict.out.includes("双布局并存"), true, "38R2-dual-6b 同票在 root 与 phases/ 并存: 报结构冲突(不做静默合并)");
 }

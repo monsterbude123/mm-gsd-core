@@ -91,7 +91,7 @@ function die(message, fix) {
 // ---- 极简 frontmatter 解析(不引 YAML 依赖);剥行尾 # 注释,否则模板照抄即报错 ----
 // REQ-67:实现唯一化 —— 逻辑住 references/ssot.mjs(contractFrontmatter);
 // REQ-68:STATE/PLAN 走 format-aware 读(镜像新鲜用 JSON,陈旧回落 Markdown)。
-const { contractFrontmatter, parsePlanFrontmatter } = await import("../references/ssot.mjs");
+const { contractFrontmatter, parsePlanFrontmatter, findPlanningArtifact } = await import("../references/ssot.mjs");
 function frontmatter(path) {
   return contractFrontmatter(join(root, ".planning"), path);
 }
@@ -242,6 +242,10 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
     const fm = frontmatter(path) ?? {};
     const parsed = parsePlanFile(txt);
     const name = rel.split(/[\\/]/).pop();
+    const planFound = findPlanningArtifact(P("."), name);
+    if (planFound.conflict) {
+      e(`${name} 在双布局并存(${planFound.matches.map((m) => m.rel).join(" 与 ")}) —— 同票两处并存属结构冲突,不做静默合并`, "删除多余副本,只保留 root 或 phases/<dir>/ 其一");
+    }
     const relForCtx = dirname(rel);
     const et = effectiveTier(fm, stateFmForPlan);
     // R 票(点修票,phase 21 D-06):修既有真相,不是新研究;串行修复不进并行面。
@@ -533,18 +537,25 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
     // worktree 局部 PLAN 集(#34):传本 phase 的 CONTEXT 作作用域 —— 只判本 phase 上下文
     // 提及的 REQ;全局账的历史 REQ 的认领 PLAN 在别的检出,判不了,交给全量检出。
     const ctxForCoverage = batchPlans
-      .map((b) => existsSync(P(b.phase + "-CONTEXT.md")) ? readFileSync(P(b.phase + "-CONTEXT.md"), "utf8") : "")
+      .map((b) => {
+        const cf = findPlanningArtifact(P("."), b.phase + "-CONTEXT.md");
+        return cf.path ? readFileSync(cf.path, "utf8") : "";
+      })
       .join("\n");
     for (const p of checkReqCoverage({ root, plansDir: P("."), contextText: ctxForCoverage }))
       e(p, "给这条需求拆票并在 covers 认领 REQ-N;确认不做就回 discuss 从 REQUIREMENTS.md 移除或改写");
   }
   {
-    // 深挖门(28-07,D-13/REQ-63):discuss 落 REQ 前必须答四问,答案进 <mining> 节 —— 机器核对本 phase 票覆盖的每条 REQ。
+    // 深挖门(28-07,D-13/REQ-63;38-R2 双布局):discuss 落 REQ 前必须答四问,答案进 <mining> 节 —— 机器核对本 phase 票覆盖的每条 REQ。
     // 判据权威在 references/requirement-mining.mjs(本段只注入 root/phase 与转发);豁免:无 <mining> 节的老 CONTEXT 不判。
     const rm = await import("../references/requirement-mining.mjs");
     for (const ph of [...new Set(batchPlans.map((b) => b.phase))]) {
-      const ctxText = existsSync(P(ph + "-CONTEXT.md")) ? readFileSync(P(ph + "-CONTEXT.md"), "utf8") : "";
-      if (!ctxText.includes("<mining>")) continue;
+      const cf = findPlanningArtifact(P("."), ph + "-CONTEXT.md");
+      if (cf.conflict) {
+        e(`${ph}-CONTEXT.md 在双布局并存(${cf.matches.map((m) => m.rel).join(" 与 ")}) —— 同工件两处并存属结构冲突,不做静默合并`, "删除多余副本,只保留 root 或 phases/<dir>/ 其一");
+      }
+      const ctxText = cf.path ? readFileSync(cf.path, "utf8") : "";
+      if (!ctxText) continue;
       const reqs = rm.phaseReqs(root, ph);
       for (const p of rm.checkRequirementMining({ ctxText, reqs: reqs.map((id) => ({ id })) }))
         e(p.message, p.fix);

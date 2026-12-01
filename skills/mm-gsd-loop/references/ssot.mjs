@@ -331,22 +331,83 @@ export function readStateContract(planningDir) {
   return { fm: parseFrontmatterRaw(text), stale: !!mirror, source: "markdown" };
 }
 
-/** PLAN frontmatter 契约读(按文件名) */
-export function readPlanContract(planningDir, fileName) {
-  const p = join(planningDir, fileName);
-  if (!existsSync(p)) return { fm: null, stale: false, source: "none" };
+/** 双布局查找(38-R2,B-03):root 优先,phases/<dir>/ 兜底;同文件名两处并存标 conflict=true(不做静默合并) */
+export function findPlanningArtifact(planningDir, fileName) {
+  const matches = [];
+  const rootPath = join(planningDir, fileName);
+  if (existsSync(rootPath)) matches.push({ path: rootPath, rel: fileName, layout: "root" });
+  const phasesDir = join(planningDir, "phases");
+  if (existsSync(phasesDir)) {
+    let dirs = [];
+    try { dirs = readdirSync(phasesDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { dirs = []; }
+    for (const d of dirs) {
+      const p = join(phasesDir, d, fileName);
+      if (existsSync(p)) matches.push({ path: p, rel: `phases/${d}/${fileName}`, layout: "phases" });
+    }
+  }
+  return {
+    path: matches[0]?.path ?? null,
+    rel: matches[0]?.rel ?? null,
+    conflict: matches.length > 1,
+    matches,
+  };
+}
+
+/** 双布局列举(38-R2,B-03):扫 root 与 phases/<dir>/,同名并存记入 conflicts(root 优先) */
+export function listPlanningArtifacts(planningDir, predicate) {
+  const items = [];
+  const byName = new Map();
+  const push = (name, path, rel, layout) => {
+    const entry = { name, path, rel, layout };
+    if (!byName.has(name)) {
+      byName.set(name, [entry]);
+      items.push(entry);
+    } else {
+      byName.get(name).push(entry);
+    }
+  };
+  try {
+    for (const f of readdirSync(planningDir)) {
+      if (predicate(f)) push(f, join(planningDir, f), f, "root");
+    }
+  } catch { /* planningDir 不存在则返回空 */ }
+  const phasesDir = join(planningDir, "phases");
+  if (existsSync(phasesDir)) {
+    let dirs = [];
+    try { dirs = readdirSync(phasesDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort(); } catch { dirs = []; }
+    for (const d of dirs) {
+      let sub = [];
+      try { sub = readdirSync(join(phasesDir, d)); } catch { sub = []; }
+      for (const f of sub) {
+        if (predicate(f)) push(f, join(phasesDir, d, f), `phases/${d}/${f}`, "phases");
+      }
+    }
+  }
+  const conflicts = [];
+  for (const [name, list] of byName) {
+    if (list.length > 1) conflicts.push({ name, paths: list.map((x) => x.rel) });
+  }
+  return { items, conflicts };
+}
+
+/** PLAN frontmatter 契约读(按文件名;38-R2 支持 root 优先 + phases/<dir>/ 兜底) */
+export function readPlanContract(planningDir, fileName, filePath) {
+  const found = findPlanningArtifact(planningDir, fileName);
+  const p = found.path ?? (filePath && existsSync(filePath) ? filePath : null);
+  if (!p) return { fm: null, stale: false, source: "none", conflict: false, matches: [] };
   const text = readFileSync(p, "utf8");
   const mirror = loadMirror(planningDir);
-  const v = mirrorValue(mirror, "PLAN:" + fileName, fileName, text);
-  if (v) return { fm: v, stale: false, source: "json" };
-  return { fm: parseFrontmatterRaw(text), stale: !!mirror, source: "markdown" };
+  const rel = found.rel ?? fileName;
+  const v = mirrorValue(mirror, "PLAN:" + fileName, rel, text);
+  if (v) return { fm: v, stale: false, source: "json", conflict: found.conflict, matches: found.matches };
+  return { fm: parseFrontmatterRaw(text), stale: !!mirror, source: "markdown", conflict: found.conflict, matches: found.matches };
 }
 
 /** 契约派发器:按文件名选契约读取路径(STATE / PLAN 走 format-aware;其余走纯解析) */
 export function contractFrontmatter(planningDir, filePath) {
   const name = filePath.split(/[\\/]/).pop();
   if (name === "STATE.md") return readStateContract(planningDir).fm;
-  if (name.endsWith("-PLAN.md")) return readPlanContract(planningDir, name).fm;
+  if (name.endsWith("-PLAN.md")) return readPlanContract(planningDir, name, filePath).fm;
   return parseFrontmatterFile(filePath);
 }
 
