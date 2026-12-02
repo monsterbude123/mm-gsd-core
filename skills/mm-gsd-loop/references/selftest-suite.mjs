@@ -18,6 +18,7 @@ import { phaseHealth } from "./telemetry-aggregate.mjs";
 import { checkRoutes, routeSection, pointerCard, reviewerCard, buildRouteBrief } from "./agent-routing.mjs";
 import { depsFromPlanText, deriveWaves } from "./worktree-view.mjs";
 import { renderSpec, renderTickets, checkSpec, importTickets } from "./spec-sync.mjs";
+import { checkSpecGates } from "./spec-gates.mjs";
 import { checkPlanQuality, SIZE_EXEMPT } from "./plan-review-gate.mjs";
 import { parseFrontmatterRaw } from "./ssot.mjs";
 import { resolveTier } from "./state-derive.mjs";
@@ -1263,4 +1264,177 @@ export function runSpecSyncCases({ eqN }) {
   eqN(probe.status === 0 && probe.stdout === marker && probe.stderr === "" && left.length === 0, true, "spec-11 import 无副作用(不执行 main、不产文件)");
 
   rmSync(root, { recursive: true, force: true });
+}
+
+/**
+ * spec 契约门用例组(phase 40,40-05):六门判据 + 声明式生效边界 + 挂载点 + 进程级 E2E。
+ * 十五条断言与票面验收一一对应(九条门 + 四条 E2E + --json 可解析 + 保留区空绿);
+ * 夹具在 Temp 现写现跑现删。
+ */
+export function runSpecGateCases(st) {
+  const { eqN } = st;
+  const checker = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
+  const has = (arr, s) => (arr ?? []).some((m) => String(m).includes(s));
+  const CTX93 = [
+    "---", 'phase: "93"', "---", "",
+    "<domain>", "夹具领域:人读 SPEC 与 TICKETS 的门。", "</domain>", "",
+    "<decisions>", "### [D-01] reversible — 甲决策", "</decisions>", "",
+    "<specifics>", "- 夹具", "</specifics>", "",
+    "<deferred>", "- 不做外部同步", "</deferred>", "",
+    "<mining>", "### REQ-51 人读 SPEC",
+    "- **真实需求**: 人读需求", "- **谁消费**: 团队", "- **什么时候会废**: 无人读时", "- **做完长什么样**: 七节齐全",
+    "- **来源**: 用户原话「夹具」", "</mining>", "",
+  ].join("\n");
+  const mkPlan93 = (num, title, file, wave) => [
+    "---", 'phase: "93"', `plan: "${num}"`, "goal: 夹具", "rollback: 删夹具即可",
+    "files_modified:", `  - ${file}`, "depends_on: []", "cwd: .", `wave: ${wave}`, "---", "",
+    `## T1 ${title}`, "",
+    `- **files**: ${file}`, `- **action**: 改 ${file} 的运行`, "- **verify**: node test.js", "- **done**: 输出 ok",
+  ].join("\n");
+
+  // 两个夹具根:bare 只有源工件(无 SPEC/TICKETS),full 多渲染出来的两份人读件。
+  const bare = mkdtempSync(join(tmpdir(), "mm-gsd-spec-gates-bare-"));
+  const full = mkdtempSync(join(tmpdir(), "mm-gsd-spec-gates-full-"));
+  for (const root of [bare, full]) {
+    const pl = join(root, ".planning");
+    mkdirSync(pl, { recursive: true });
+    writeFileSync(join(pl, "93-CONTEXT.md"), CTX93, "utf8");
+    writeFileSync(join(pl, "REQUIREMENTS.md"), "- REQ-51: 人读需求\n", "utf8");
+    writeFileSync(join(pl, "93-01-PLAN.md"), mkPlan93("01", "第一张票", "a.mjs", 1), "utf8");
+    writeFileSync(join(pl, "93-02-PLAN.md"), mkPlan93("02", "第二张票", "b.mjs", 2), "utf8");
+  }
+  renderSpec({ root: full, phase: "93", slug: "fixture" });
+  renderTickets({ root: full, phase: "93" });
+  const gates = (root, tier) => checkSpecGates({ root, phase: "93", tier, declared: true });
+  const specPath = join(full, "docs", "specs", "93-fixture.md");
+  const specOrig = readFileSync(specPath, "utf8");
+  const ctxPath = join(full, ".planning", "93-CONTEXT.md");
+  const ctxOrig = readFileSync(ctxPath, "utf8");
+  const plan2Path = join(full, ".planning", "93-02-PLAN.md");
+  const plan2Orig = readFileSync(plan2Path, "utf8");
+
+  // 门①:L3 必须产 SPEC;门②:L2/L3 必须产 TICKETS,L1 两者都不要求。
+  const gL3 = gates(bare, "L3");
+  eqN(has(gL3.problems, "缺 SPEC"), true, "spg-1 门①:L3 缺 SPEC → 判红");
+  const gL2 = gates(bare, "L2");
+  eqN([has(gL2.problems, "缺 TICKETS"), has(gL2.problems, "缺 SPEC")].join(","), "true,false", "spg-2 门②:L2 缺 TICKETS → 判红,且 L2 不要求 SPEC");
+  const gL1 = gates(bare, "L1");
+  eqN([gL1.problems.length, gL1.warnings.length, gL1.infos.length].join(","), "0,0,0", "spg-3 档位矩阵:L1 零工件 → 零判定零输出");
+
+  // 门③:只读正文为空 → 判红(保留区另算,见 spg-15)。
+  writeFileSync(specPath, specOrig.replace("夹具领域:人读 SPEC 与 TICKETS 的门。", ""), "utf8");
+  eqN(has(gates(full, "L3").problems, "只读正文为空"), true, "spg-4 门③:只读正文为空 → 判红");
+  writeFileSync(specPath, specOrig, "utf8");
+
+  // 门④:US 缺 [REQ-N] / 引用不存在的 REQ → 判红。
+  writeFileSync(specPath, specOrig.replace(" [REQ-51]", ""), "utf8");
+  eqN(has(gates(full, "L3").problems, "缺 [REQ-N]"), true, "spg-5 门④:US 行缺 [REQ-N] → 判红");
+  writeFileSync(specPath, specOrig, "utf8");
+  writeFileSync(specPath, specOrig.replace("[REQ-51]", "[REQ-999]"), "utf8");
+  eqN(has(gates(full, "L3").problems, "REQ-999"), true, "spg-6 门④:引用不存在的 REQ → 判红");
+  writeFileSync(specPath, specOrig, "utf8");
+
+  // 门⑤:渲染区被人改 = 红;源已变 = 黄(不是红)。
+  writeFileSync(specPath, specOrig.replace("夹具领域:人读 SPEC 与 TICKETS 的门。", "被人改过的只读正文。"), "utf8");
+  eqN(has(gates(full, "L3").problems, "被人改"), true, "spg-7 门⑤:只读渲染区被人改 → 判红");
+  writeFileSync(specPath, specOrig, "utf8");
+  writeFileSync(ctxPath, ctxOrig + "\n<!-- 夹具追加 -->\n", "utf8");
+  const gStale = gates(full, "L3");
+  eqN([gStale.problems.length, has(gStale.warnings, "源工件已变")].join(","), "0,true", "spg-8 门⑤:源已变 → 黄(警告)不判红");
+  writeFileSync(ctxPath, ctxOrig, "utf8");
+
+  // 门⑥:TICKETS 票集合与 PLAN 票集合按集合比(不硬编码数量)。
+  rmSync(plan2Path);
+  eqN(has(gates(full, "L3").problems, "票集合"), true, "spg-9 门⑥:TICKETS 票集合与 PLAN 不对应 → 判红");
+  writeFileSync(plan2Path, plan2Orig, "utf8");
+
+  // 保留区(Testing Decisions/Further Notes)允许为空 → 零问题。
+  const sectionBody = (text, heading) => {
+    const i = text.indexOf("## " + heading);
+    if (i < 0) return null;
+    const rest = text.slice(i + 3 + heading.length);
+    const next = rest.indexOf("\n## ");
+    return (next < 0 ? rest : rest.slice(0, next)).trim();
+  };
+  const reserveEmpty = sectionBody(specOrig, "Testing Decisions（接缝）") === "" && sectionBody(specOrig, "Further Notes") === "";
+  eqN([reserveEmpty, gates(full, "L3").problems.length].join(","), "true,0", "spg-15 保留区为空 → 零问题(只读区空才红)");
+
+  // ---- 进程级 E2E:真跑检查器,断接线错误(单元全绿但线没接上也看不见) ----
+  const mkProj = (files) => {
+    const d = mkdtempSync(join(tmpdir(), "mm-gsd-spec-e2e-"));
+    const p = join(d, ".planning");
+    mkdirSync(p, { recursive: true });
+    for (const [n, c] of Object.entries(files)) writeFileSync(join(p, n), c, "utf8");
+    writeFileSync(join(d, "a.mjs"), "export const a = 1;\n", "utf8");
+    writeFileSync(join(d, "b.mjs"), "export const b = 2;\n", "utf8");
+    writeFileSync(join(d, "test.js"), "console.log(\"ok\");\n", "utf8");
+    return d;
+  };
+  const runChecker = (dir, args) => {
+    const env = { ...process.env, GSD_TELEMETRY: "0", GSD_SANDBOX: "1", GSD_PROJECT_DIR: "", GIT_DIR: "no-such-git-dir" };
+    try { return { code: 0, out: execFileSync(process.execPath, [checker, ...args], { cwd: dir, encoding: "utf8", stdio: "pipe", env }) }; }
+    catch (e) { return { code: e.status ?? 1, out: String(e.stdout || ""), err: String(e.stderr || "") }; }
+  };
+  const plan40 = (num, file, tierLine = "") => `---\nphase: "40"\nplan: "${num}"\ngoal: 夹具计划:验证 spec 契约门\nrollback: 删掉夹具即可\nfiles_modified:\n  - ${file}\ndepends_on: []\ncwd: .\nwave: 1${tierLine}\n---\n\n# 40-${num} PLAN\n\n### T1 改常量\n\n- **files**: ${file}\n- **read_first**: ${file}\n- **action**: 修改 ${file} 常量并跑测试。\n- **verify**: node test.js\n- **fails_when**: 测试退出码非 0(输出无 ok)\n- **done**: 测试输出 ok\n`;
+  const PC40 = "---\nstatus: passed\nplan: \"40-01\"\nblockers: 0\nwarnings: 0\n---\n";
+  const CONV40 = "---\nphase: \"40\"\nround: 1\nnew_judgment: 0\nopen_judgment: 0\nstatus: passed\n---\n\n# 40 收敛\n";
+  const dirs = [];
+  try {
+    // E2E-A:声明采用 + L3 缺 SPEC → --plan-check exit 1 且含 spec 门消息;同 phase 两票只报一次(phase 级去重)。
+    const a = mkProj({
+      "STATE.md": "---\nstatus: planning\nactive_phase: \"40\"\nspec_contract: \"40\"\n---\n",
+      "40-01-PLAN.md": plan40("01", "a.mjs", "\ntier: L1"),
+      "40-02-PLAN.md": plan40("02", "b.mjs", "\ntier: L3"),
+      "40-REVIEW-CONVERGENCE.md": CONV40,
+    });
+    dirs.push(a);
+    const ra = runChecker(a, ["--plan-check", ".planning/40-01-PLAN.md", ".planning/40-02-PLAN.md"]);
+    eqN([ra.code, ra.out.includes("[spec]"), (ra.out.match(/缺 SPEC/g) || []).length].join(","), "1,true,1", "spg-e2e-a --plan-check:L3 缺 SPEC → exit 1 且含 spec 门消息(混合档取 L3,phase 级只报一次)");
+
+    // E2E-B:L1 零工件 → exit 0(门①② 只在 L2/L3 生效)。
+    const b = mkProj({
+      "STATE.md": "---\nstatus: planning\nactive_phase: \"40\"\ntier: L1\nspec_contract: \"40\"\n---\n",
+      "40-01-PLAN.md": plan40("01", "a.mjs"),
+      "40-01-PLAN-CHECK.md": PC40,
+    });
+    dirs.push(b);
+    const rb = runChecker(b, ["--plan-check", ".planning/40-01-PLAN.md"]);
+    eqN([rb.code, rb.out.includes("[spec]")].join(","), "0,false", "spg-e2e-b --plan-check:L1 零工件 → exit 0 且不产 spec 门消息");
+
+    // E2E-C:未声明 spec_contract → 零判定零输出(不按 phase 号触发)。
+    const c = mkProj({
+      "STATE.md": "---\nstatus: planning\nactive_phase: \"40\"\n---\n",
+      "40-01-PLAN.md": plan40("01", "a.mjs"),
+      "40-01-PLAN-CHECK.md": PC40,
+    });
+    dirs.push(c);
+    const rc = runChecker(c, ["--plan-check", ".planning/40-01-PLAN.md"]);
+    eqN([rc.code, rc.out.includes("[spec]")].join(","), "0,false", "spg-e2e-c 未声明 spec_contract → 零判定零输出");
+
+    // E2E-D:--plan 不触发 spec 门(首张 PLAN 落盘时 TICKETS 还没渲染,挂上去会恒红)。
+    const d = mkProj({
+      "STATE.md": "---\nstatus: planning\nactive_phase: \"40\"\nspec_contract: \"40\"\n---\n",
+      "40-01-PLAN.md": plan40("01", "a.mjs"),
+    });
+    dirs.push(d);
+    const rd = runChecker(d, ["--plan", ".planning/40-01-PLAN.md"]);
+    eqN([rd.code, rd.out.includes("[spec]")].join(","), "0,false", "spg-e2e-d --plan 不触发 spec 门(不因缺 SPEC 判红)");
+
+    // --json:机读输出保持可解析,spec 结果并入 errors 数组(infos 不进 --json)。
+    const j = mkProj({
+      "STATE.md": "---\nstatus: executing\nactive_phase: \"40\"\nspec_contract: \"40\"\n---\n",
+      "40-01-PLAN.md": plan40("01", "a.mjs"),
+      "40-02-PLAN.md": plan40("02", "b.mjs"),
+      "40-01-SUMMARY.md": "---\nphase: \"40\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n夹具\n",
+    });
+    dirs.push(j);
+    const rj = runChecker(j, ["--json"]);
+    let parsed = null;
+    try { parsed = JSON.parse(rj.out); } catch { parsed = null; }
+    eqN([!!parsed, (parsed?.errors ?? []).some((e) => String(e.message ?? "").includes("[spec]"))].join(","), "true,true", "spg-json --json 输出可解析且 spec 结果并入 errors 数组");
+  } finally {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    rmSync(bare, { recursive: true, force: true });
+    rmSync(full, { recursive: true, force: true });
+  }
 }

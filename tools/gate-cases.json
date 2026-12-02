@@ -43,7 +43,8 @@
     "worktree-view.mjs": "批图门与票预算门(phase 08):同批可并行的票撞文件 → 判红;票级 verify 是全量套件 → 判红;两条都有 --selfcheck 用例覆盖。",
     "ticket-alive.mjs": "预审工件契约门(phase 09 D-08):开工了却没有 PLAN-CHECK → 判红;status 非法 → 判红;本 phase 的 phase 级收敛工件在场(R-26)→ 票级预审被取代,不再报「缺票级工件」(取代只免「缺」,不免「坏」:在场的票级工件形状非法照样判红;缺 round/new_judgment 的半截收敛工件不算在场)。取代按**票自己的 phase 号**判 —— 别的 phase 的收敛工件不能免掉这张票的要求。有 --selfcheck 用例覆盖(rcv-5/6/7/7b/8/9a/9b)。",
     "core-checks.mjs": "mmc CHECKS 表的门禁实现本体(phase 30 下沉,tools/checks/):每条的会红用例登记在本文件顶层键,alive 由 R-16 的 deadGates 结构自证;35-01 起含 checkCriterionSync 的红绿孪生自证(新增无文档/文档幽灵/camel 解析三端 + 净树判 0)—— 自证在门内,不靠 --selfcheck 直调。",
-    "spec-sync.mjs": "人读 SPEC/TICKETS 三态判据(checkSpec,phase 40 R-16 登记):由 40-05 的六门消费结构化输出(节缺失/只读正文空、US 缺 REQ/未知 REQ、双哈希 stale/self 被改、票集合不对应);判定内核由 R-15 的 --selfcheck 覆盖 —— runSpecSyncCases 真调 render/check/import 造十一条孪生(七节齐全、只读区被改红、self 不符拒写、--force 留 warn、源已变黄、US 缺 REQ 红、未知 REQ 红、阻塞边回写+全 phase wave 重推、人注/勾选保留、dry-run 影响面+备份存在、import 无副作用)。"
+    "spec-sync.mjs": "人读 SPEC/TICKETS 三态判据(checkSpec,phase 40 R-16 登记):由 40-05 的六门消费结构化输出(节缺失/只读正文空、US 缺 REQ/未知 REQ、双哈希 stale/self 被改、票集合不对应);判定内核由 R-15 的 --selfcheck 覆盖 —— runSpecSyncCases 真调 render/check/import 造十一条孪生(七节齐全、只读区被改红、self 不符拒写、--force 留 warn、源已变黄、US 缺 REQ 红、未知 REQ 红、阻塞边回写+全 phase wave 重推、人注/勾选保留、dry-run 影响面+备份存在、import 无副作用)。",
+    "spec-gates.mjs": "人读 SPEC/TICKETS 的六条机器门(checkSpecGates,phase 40 40-05 R-16 登记):生效边界是 STATE 的 spec_contract 声明(未声明 = 零判定零输出,合成夹具 94-99 不翻红),档位矩阵 L3 要 SPEC / L2·L3 要 TICKETS / L1 零工件,③④⑤⑥ 的判据全部委托 spec-sync 的 checkSpec 结构化输出(单一来源,N10);判定内核由 R-15 的 --selfcheck 覆盖 —— runSpecGateCases 造九条门孪生(L3 缺 SPEC 红、L2 缺 TICKETS 红、L1 零工件零输出、只读正文空红、US 缺 REQ 红、未知 REQ 红、人改红、源变黄不判红、票集合不符红、保留区空绿)+ 四条进程级 E2E(--plan-check 真跑 exit 1 含消息且 phase 级只报一次 / L1 exit 0 / 未声明零输出 / --plan 不触发)+ --json 可解析。"
   },
   "_tools": {
     "_why": "tools/ 下的模块不在 references/ 里,但同样是判定逻辑。按 T-02(散文没闸等于没写),它们也必须有会红的用例,否则改坏了没人知道。",

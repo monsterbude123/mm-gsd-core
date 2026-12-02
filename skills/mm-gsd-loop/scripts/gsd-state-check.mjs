@@ -538,6 +538,36 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
       w(`批注指向 ${a.target},走点修分流(D-05):不新增 REQ + 不改 D-NN + ≤5 文件 → R 票,否则升级新 phase`);
   }
 
+  // ---- spec 契约门(phase 40 D-08):phase 级一次,同 phase 多票共享同一结果 ----
+  // 只挂 --plan-check:挂 --plan 会在首张 PLAN 落盘时因 TICKETS 还没渲染而恒红。
+  // 生效边界是声明式:STATE 没写 spec_contract = 这套门不生效(零判定零输出)。
+  if (PLAN_CHECK) {
+    const { checkSpecGates } = await import("../references/spec-gates.mjs");
+    const specDeclared = String(stateFmForPlan.spec_contract ?? "").trim() !== "";
+    const specPhases = new Set();
+    for (const rel of targets) {
+      const path = resolve(rel);
+      if (!existsSync(path)) continue;
+      const name = rel.split(/[\\/]/).pop();
+      const fm = frontmatter(path) ?? {};
+      specPhases.add(unquote(String(fm.phase ?? name.slice(0, 2))));
+    }
+    for (const ph of specPhases) {
+      // tier 取全 phase 票(N5):禁止单票 effectiveTier 决定门①
+      const allFms = [];
+      for (const rel of listPlanFiles(P("."))) {
+        const n = rel.split(/[\\/]/).pop();
+        if (!n.startsWith(ph + "-")) continue;
+        allFms.push(frontmatter(resolve(rel)) ?? {});
+      }
+      const specTier = resolveTier(stateFmForPlan, allFms);
+      const res = checkSpecGates({ root, phase: ph, tier: specTier, planningDir: P("."), declared: specDeclared });
+      for (const p of res.problems) e(p, `spec 契约门:phase ${ph} 的 SPEC/TICKETS 与工件对不上 —— 按提示重渲染,或回 discuss 改源工件`);
+      for (const w of res.warnings) w(w, "源工件改了但人读件没重渲染 —— 重跑 mm-gsd spec render");
+      if (!process.argv.includes("--json") && !process.argv.includes("--quiet"))
+        for (const i of res.infos) out(`  · [spec] ${i}`);
+    }
+  }
   if (PLAN_CHECK) errs.push(...reviewErrs);
   out("\n=== mm-gsd 计划门禁(" + targets.length + " 份) ===");
   for (const t of targets) out("  " + t.split(/[\\/]/).pop());
@@ -959,6 +989,17 @@ const artifactInfo = { context: null, plans: [], summaries: [], verification: nu
     argvJson: process.argv.includes("--json"),
     SUMMARY_STATUSES, VERIF_STATUSES, SHIP_STATUSES, STATUSES, PLACEHOLDER, NO_DIRECTION,
   });
+  // ---- spec 契约门(phase 40 D-08):默认检查「已声明且 ≥1 SUMMARY」分支 ----
+  // 声明式生效边界:STATE 没写 spec_contract = 零判定零输出(既有项目与合成夹具不受影响)。
+  // 判据在 references/spec-gates.mjs(六门),这里只接线:取 phase、档位、跑一次、接进 errors/warnings。
+  artifactInfo.spec = { problems: [], warnings: [], infos: [] };
+  if (String(stateFm.spec_contract ?? "").trim() !== "" && phaseDir && artifactInfo.summaries.length >= 1) {
+    const { checkSpecGates } = await import("../references/spec-gates.mjs");
+    const res = checkSpecGates({ root, phase: phaseDir, tier, planningDir: base, declared: true });
+    artifactInfo.spec = res;
+    for (const p of res.problems) err(p, "spec 契约门:SPEC/TICKETS 与工件对不上 —— 按提示重渲染,或回 discuss 改源工件");
+    for (const w of res.warnings) warn(w, "源工件改了但人读件没重渲染 —— 重跑 mm-gsd spec render");
+  }
 }
 // ---- 输出 ----
 if (process.argv.includes("--json")) {
@@ -974,6 +1015,8 @@ if (process.argv.includes("--json")) {
   if (artifactInfo.context) out(`  CONTEXT ${artifactInfo.context} · PLAN ${artifactInfo.plans.length} · SUMMARY ${artifactInfo.summaries.length} · VERIFICATION ${artifactInfo.verification ?? "—"} · SHIP ${artifactInfo.shipment ?? "—(未交付)"}`);
   for (const e of errors) out(`  ✗ ${e.message}${e.fix ? `\n      → ${e.fix}` : ""}`);
   for (const w of warnings) out(`  ! ${w.message}${w.fix ? `\n      → ${w.fix}` : ""}`);
+  // spec 门的人读提示只走人读通道(不进 --json:机读输出保持可解析)
+  for (const i of artifactInfo.spec?.infos ?? []) out(`  · [spec] ${i}`);
   if (errors.length === 0 && warnings.length === 0) out("  ✓ 状态一致,工件契约完整");
 }
 process.exit(errors.length > 0 ? 1 : 0);
