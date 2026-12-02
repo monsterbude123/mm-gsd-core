@@ -42,7 +42,8 @@
     "agent-routing.mjs": "由 --routes 模式驱动(每个 mm-gsd 技能都要有「完成后」小节、小节点名的技能必须真实存在),判定内核由 R-15 的 --selfcheck 覆盖:缺小节判红、点名不存在的技能判红、小节边界只到下一个标题。phase 04 加进来的宿主路由提示也在同一组用例里:速查只列 active 规则且文本来自台账、读不到台账时速查为空不补写、指针卡里不许出现规则原文",
     "worktree-view.mjs": "批图门与票预算门(phase 08):同批可并行的票撞文件 → 判红;票级 verify 是全量套件 → 判红;两条都有 --selfcheck 用例覆盖。",
     "ticket-alive.mjs": "预审工件契约门(phase 09 D-08):开工了却没有 PLAN-CHECK → 判红;status 非法 → 判红;本 phase 的 phase 级收敛工件在场(R-26)→ 票级预审被取代,不再报「缺票级工件」(取代只免「缺」,不免「坏」:在场的票级工件形状非法照样判红;缺 round/new_judgment 的半截收敛工件不算在场)。取代按**票自己的 phase 号**判 —— 别的 phase 的收敛工件不能免掉这张票的要求。有 --selfcheck 用例覆盖(rcv-5/6/7/7b/8/9a/9b)。",
-    "core-checks.mjs": "mmc CHECKS 表的门禁实现本体(phase 30 下沉,tools/checks/):每条的会红用例登记在本文件顶层键,alive 由 R-16 的 deadGates 结构自证;35-01 起含 checkCriterionSync 的红绿孪生自证(新增无文档/文档幽灵/camel 解析三端 + 净树判 0)—— 自证在门内,不靠 --selfcheck 直调。"
+    "core-checks.mjs": "mmc CHECKS 表的门禁实现本体(phase 30 下沉,tools/checks/):每条的会红用例登记在本文件顶层键,alive 由 R-16 的 deadGates 结构自证;35-01 起含 checkCriterionSync 的红绿孪生自证(新增无文档/文档幽灵/camel 解析三端 + 净树判 0)—— 自证在门内,不靠 --selfcheck 直调。",
+    "spec-sync.mjs": "人读 SPEC/TICKETS 三态判据(checkSpec,phase 40 R-16 登记):由 40-05 的六门消费结构化输出(节缺失/只读正文空、US 缺 REQ/未知 REQ、双哈希 stale/self 被改、票集合不对应);判定内核由 R-15 的 --selfcheck 覆盖 —— runSpecSyncCases 真调 render/check/import 造十一条孪生(七节齐全、只读区被改红、self 不符拒写、--force 留 warn、源已变黄、US 缺 REQ 红、未知 REQ 红、阻塞边回写+全 phase wave 重推、人注/勾选保留、dry-run 影响面+备份存在、import 无副作用)。"
   },
   "_tools": {
     "_why": "tools/ 下的模块不在 references/ 里,但同样是判定逻辑。按 T-02(散文没闸等于没写),它们也必须有会红的用例,否则改坏了没人知道。",
