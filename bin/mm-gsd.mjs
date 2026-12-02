@@ -103,6 +103,7 @@ ${C.b}mm-gsd${C.x} — 极简 GSD 核心安装器
   ${C.b}doctor${C.x}             体检:宿主环境、已装状态、hooks(只读,不改任何东西)
   ${C.b}check${C.x} [args]       跑状态检查器(转发 --plan / --plan-check / --phases / --worktrees / --stats / --stats --tools / --templates)
   ${C.b}check --plan-check${C.x} <PLAN>  显式校验一份计划:现在能不能开工(退出码 0 = 能)
+  ${C.b}spec${C.x} render|check|import|--list|--ticket  人读 SPEC/TICKETS 双形态(render --what spec|tickets / check [--self-only] / import [--dry-run])
   ${C.b}context-pack${C.x} <file...>  静态提取目标文件的 export/interface 签名(紧凑 <interfaces> 块,贴进 PLAN 压薄 read_first)
   ${C.b}update${C.x}             先对齐 registry 上的最新版,再机械覆盖:技能整删重拷、宿主卡无条件刷新、守卫/工具遥测脚本刷新
       --next                 跟预发布通道(next)而不是正式通道(latest)
@@ -469,6 +470,14 @@ if (cmd === "context-pack") {
     process.stdout.write(cp.packFiles(files, process.cwd()));
     process.exit(0);
   } catch (e) { bad(String(e?.message || e)); process.exit(1); }
+}
+if (cmd === "spec") {
+  // 人读 SPEC/TICKETS 三态引擎(phase 40,REQ-83/84/85):渲染专用逻辑与判据住 references/spec-sync.mjs,
+  // 本处只转发。main 返回退出码;模块顶层零副作用,import 本文件不执行 main(import.meta.url 守卫)。
+  try {
+    const sp = await import(pathToFileURL(join(PKG_ROOT, "skills", "mm-gsd-loop", "references", "spec-sync.mjs")).href);
+    process.exit(await sp.main(argv.slice(1)));
+  } catch (e) { bad(String(e?.message || e)); process.exit(2); }
 }
 if (["stage", "summary", "commit", "wave-check"].includes(cmd)) {
   // 执行期工具转发(skills/mm-gsd-exec/scripts/,R-13:使用方手上只有 skills/)。

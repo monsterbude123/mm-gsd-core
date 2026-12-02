@@ -10,7 +10,7 @@ import { runPlanGateCases } from "./selftest-plan-gates.mjs";
 import { runAntiFalseGreenCases } from "./selftest-antifalsegreen.mjs";
 import { runToolchainCases } from "./selftest-toolchain.mjs";
 import { runIntegrationCases } from "./selftest-integrations.mjs";
-import { mkAssert } from "./selftest-suite.mjs";
+import { mkAssert, runSpecSyncCases } from "./selftest-suite.mjs";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -20,8 +20,8 @@ import { fileURLToPath } from "node:url";
 const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
 
 /** 跑一遍自测,返回失败条数 */
-// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
-const SELFTEST_CASES_TOTAL = 572;
+// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
+const SELFTEST_CASES_TOTAL = 583;
 
 export function runSelfTest(splitDeps) {
   const { eq, eqN, eqArr, st } = mkAssert();
@@ -83,6 +83,9 @@ export function runSelfTest(splitDeps) {
   }
   { // phase 30 D-OV-2:本段搬入 runIntegrationCases(见 selftest-integrations.mjs);顺序保持,总数不变
     runIntegrationCases(t);
+  }
+  { // phase 40 40-02:人读 SPEC/TICKETS 三态孪生(+11)
+    runSpecSyncCases({ eqN });
   }
   // ---- 自测遥测隔离(26-06 T1 / D-11 / REQ-39):自测产生的门禁失败必须带 sandbox 标记 ----
   // 顺序写死:先跑完全部断言 → 再还原 env → 再删临时目录(断言要读这个文件,先删会 ENOENT 崩栈而不是判红)。

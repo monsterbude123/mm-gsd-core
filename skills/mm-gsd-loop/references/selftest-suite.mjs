@@ -17,6 +17,7 @@ import { staleDecisions, coveredDecisions, phaseCovered, staleNote, planExists, 
 import { phaseHealth } from "./telemetry-aggregate.mjs";
 import { checkRoutes, routeSection, pointerCard, reviewerCard, buildRouteBrief } from "./agent-routing.mjs";
 import { depsFromPlanText, deriveWaves } from "./worktree-view.mjs";
+import { renderSpec, renderTickets, checkSpec, importTickets } from "./spec-sync.mjs";
 import { checkPlanQuality, SIZE_EXEMPT } from "./plan-review-gate.mjs";
 import { parseFrontmatterRaw } from "./ssot.mjs";
 import { resolveTier } from "./state-derive.mjs";
@@ -1151,4 +1152,115 @@ export function runStateDeriveCases({ eqN }) {
   }, ["--plan", ".planning/95-01-PLAN.md"]);
   eqN(dualConflict.code, 1, "38R2-dual-6a 同票在 root 与 phases/ 并存: --plan 退出码非 0");
   eqN(dualConflict.out.includes("双布局并存"), true, "38R2-dual-6b 同票在 root 与 phases/ 并存: 报结构冲突(不做静默合并)");
+}
+
+/**
+ * 人读 SPEC/TICKETS 三态引擎用例组(phase 40,REQ-83/84/85,D-09/D-11/D-12)。
+ * 十一条孪生与 40-02 票面验收一一对应;夹具在 Temp 现写现跑现删。
+ */
+export function runSpecSyncCases({ eqN }) {
+  const root = mkdtempSync(join(tmpdir(), "mm-gsd-spec-sync-"));
+  const pl = join(root, ".planning");
+  mkdirSync(pl, { recursive: true });
+  const ctxPath = join(pl, "97-CONTEXT.md");
+  const CTX97 = [
+    "---", 'phase: "97"', "---", "",
+    "<domain>", "夹具领域:给人读的 SPEC 应为七节。", "</domain>", "",
+    "<decisions>", "### [D-01] reversible — 甲决策", "### [D-02] costly — 乙决策", "</decisions>", "",
+    "<specifics>", "- 夹具", "</specifics>", "",
+    "<deferred>", "- 不做外部同步", "- 不做每票一文件", "</deferred>", "",
+    "<mining>", "### REQ-51 人读 SPEC",
+    "- **真实需求**: 人读需求", "- **谁消费**: 团队", "- **什么时候会废**: 无人读时", "- **做完长什么样**: 七节齐全",
+    "- **来源**: 用户原话「夹具」", "</mining>", "",
+  ].join("\n");
+  writeFileSync(ctxPath, CTX97, "utf8");
+  writeFileSync(join(pl, "REQUIREMENTS.md"), "- REQ-51: 人读需求\n", "utf8");
+  const mkPlan = (num, title, file, wave) => [
+    "---", 'phase: "97"', `plan: "${num}"`, "goal: 夹具", "rollback: 删夹具即可",
+    "files_modified:", `  - ${file}`, "depends_on: []", "cwd: .", `wave: ${wave}`, "---", "",
+    `## T1 ${title}`, "",
+    `- **files**: ${file}`, `- **action**: 改 ${file} 的运行`, "- **verify**: node test.js", "- **done**: 输出 ok",
+  ].join("\n");
+  writeFileSync(join(pl, "97-01-PLAN.md"), mkPlan("01", "第一张票", "a.mjs", 7), "utf8");
+  writeFileSync(join(pl, "97-02-PLAN.md"), mkPlan("02", "第二张票", "b.mjs", 7), "utf8");
+  const specPath = join(root, "docs", "specs", "97-fixture.md");
+  const ticketsPath = join(pl, "97-TICKETS.md");
+  const waveOf = (s) => Number((String(s).match(/^wave:\s*(\d+)$/m) ?? [])[1]);
+
+  renderSpec({ root, phase: "97", slug: "fixture" });
+  const c1 = checkSpec({ root, phase: "97" });
+  eqN(c1.sections.ok && c1.sections.present.length === 7, true, "spec-1 render 后七节齐全(只读正文非空)");
+
+  const edited = readFileSync(specPath, "utf8").replace("夹具领域:给人读的 SPEC 应为七节。", "被人改过的只读正文。");
+  writeFileSync(specPath, edited, "utf8");
+  eqN(checkSpec({ root, phase: "97" }).selfOk, false, "spec-2 只读区被改 → check selfOk=false(红)");
+
+  eqN(renderSpec({ root, phase: "97", slug: "fixture" }).code, 2, "spec-3 self 不符时 render 拒写(exit 2)");
+
+  const forced = renderSpec({ root, phase: "97", slug: "fixture", force: true });
+  eqN(forced.code === 0 && forced.warnings.some((w) => w.includes("--force")), true, "spec-4 --force 覆盖成功且留 warn");
+
+  writeFileSync(ctxPath, readFileSync(ctxPath, "utf8") + "\n<!-- 夹具追加 -->\n", "utf8");
+  const stale = checkSpec({ root, phase: "97" });
+  eqN(stale.srcOk === false && stale.notes.some((n) => n.includes("源已变")), true, "spec-5 源已变 → srcOk=false 且报黄(源已变)");
+  renderSpec({ root, phase: "97", slug: "fixture" });   // 源变但 self 未变 → 允许重渲染
+
+  writeFileSync(specPath, readFileSync(specPath, "utf8").replace(" [REQ-51]", ""), "utf8");
+  const usBad = checkSpec({ root, phase: "97" });
+  eqN(usBad.us.ok === false && usBad.us.missingReq.length > 0, true, "spec-6 US 缺 [REQ-N] → us 判红");
+  renderSpec({ root, phase: "97", slug: "fixture", force: true });
+
+  writeFileSync(specPath, readFileSync(specPath, "utf8").replace("[REQ-51]", "[REQ-999999]"), "utf8");
+  const reqBad = checkSpec({ root, phase: "97" });
+  eqN(reqBad.reqs.ok === false && reqBad.reqs.unknown.includes("REQ-999999"), true, "spec-7 US 引用未知 REQ → reqs 判红");
+  renderSpec({ root, phase: "97", slug: "fixture", force: true });
+
+  // ---- 阻塞边回写 + 全 phase wave 重推(单票重推不够:97-01 的错 wave 也必须被改回) ----
+  renderTickets({ root, phase: "97" });
+  const lines = readFileSync(ticketsPath, "utf8").split(/\r?\n/);
+  const withHuman = [];
+  let inT1 = false;
+  for (const line of lines) {
+    withHuman.push(line);
+    if (line.startsWith("## 97-01 ")) inT1 = true;
+    else if (line.startsWith("## 97-02 ")) inT1 = false;
+    if (inT1 && /^- \*\*阻塞边\*\*: 无$/.test(line)) withHuman.push("", "- 人注:保留我", "- [x] 已确认");
+  }
+  let inT2 = false;
+  const withEdge = [];
+  for (const line of withHuman) {
+    if (line.startsWith("## 97-02 ")) inT2 = true;
+    if (inT2 && /^- \*\*阻塞边\*\*: 无$/.test(line)) { withEdge.push("- **阻塞边**: 97-01"); continue; }
+    withEdge.push(line);
+  }
+  writeFileSync(ticketsPath, withEdge.join("\n"), "utf8");
+  const imp = importTickets({ root, phase: "97" });
+  const plan1 = readFileSync(join(pl, "97-01-PLAN.md"), "utf8");
+  const plan2 = readFileSync(join(pl, "97-02-PLAN.md"), "utf8");
+  eqN(imp.code === 0 && /depends_on: \[97-01\]/.test(plan2) && waveOf(plan1) === 1 && waveOf(plan2) === 2, true, "spec-8 阻塞边回写 PLAN depends_on 且全 phase 重推 wave(97-01 的错 wave 被改回)");
+
+  const t9 = readFileSync(ticketsPath, "utf8");
+  eqN(t9.includes("人注:保留我") && t9.includes("- [x] 已确认"), true, "spec-9 import 后 TICKETS 人注/勾选保留");
+
+  rmSync(join(pl, "97-01-PLAN.md.bak-mmgsd"), { force: true });
+  rmSync(join(pl, "97-02-PLAN.md.bak-mmgsd"), { force: true });
+  writeFileSync(ticketsPath, readFileSync(ticketsPath, "utf8").replace("- **阻塞边**: 97-01", "- **阻塞边**: 无"), "utf8");
+  const dry = importTickets({ root, phase: "97", dryRun: true });
+  const dryListed = dry.notes.join(" ").includes("将回写");
+  const noBakYet = !existsSync(join(pl, "97-02-PLAN.md.bak-mmgsd"));
+  const real = importTickets({ root, phase: "97" });
+  const realBak = existsSync(join(pl, "97-02-PLAN.md.bak-mmgsd"));
+  eqN(dryListed && noBakYet && real.code === 0 && realBak, true, "spec-10 dry-run 列影响面且零写盘;真 import 落 .bak-mmgsd 备份");
+
+  // import 无副作用探针(R-16 先例):空目录 import 后不产文件、不执行 main
+  const MODULE_PATH = fileURLToPath(new URL("./spec-sync.mjs", import.meta.url));
+  const marker = "SPEC_SYNC_IMPORT_OK";
+  const emptyDir = mkdtempSync(join(tmpdir(), "mm-gsd-spec-sync-empty-"));
+  const code = `await import(${JSON.stringify(pathToFileURL(MODULE_PATH).href)});\nprocess.stdout.write(${JSON.stringify(marker)});`;
+  const probe = spawnSync(process.execPath, ["--input-type=module", "-e", code], { cwd: emptyDir, encoding: "utf8" });
+  const left = readdirSync(emptyDir);
+  rmSync(emptyDir, { recursive: true, force: true });
+  eqN(probe.status === 0 && probe.stdout === marker && probe.stderr === "" && left.length === 0, true, "spec-11 import 无副作用(不执行 main、不产文件)");
+
+  rmSync(root, { recursive: true, force: true });
 }
