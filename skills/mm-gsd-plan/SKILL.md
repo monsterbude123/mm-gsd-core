@@ -7,7 +7,7 @@ description: "极简 GSD 规划:goal-backward 目标倒推、tracer-first 垂直
 
 输入:先读 `.planning/STATE.md` 与本 phase 的 `*-CONTEXT.md`(已定决策不重新发明;冲突标注)。产出:`.planning/<NN>-<MM>-PLAN.md`(任务数 ≤3 可精简,但**必须落盘**——闭环靠它逐条对 verdict)。
 
-**PLAN 落盘后跑门禁,转绿才准进执行**:`node ~/.agents/skills/mm-gsd-loop/scripts/gsd-state-check.mjs --plan .planning/<你的文件>`。它拦的是模型最容易自我放水的几条:四件套缺项、verify 缺 fails_when 方向、files_modified 模糊措辞(并行保护整个失效)、任务超预算、action 塞代码块、范围缩水措辞、red_windows 缺兑现票、CONTEXT 里无人认领的 D-NN。**门禁报什么就改什么,不要绕着写**——每一项在本文件都有对应条款。
+**PLAN 落盘后跑门禁,转绿才准进执行**:`mm-gsd check --plan .planning/<你的文件>`。它拦的是模型最容易自我放水的几条:四件套缺项、verify 缺 fails_when 方向、files_modified 模糊措辞(并行保护整个失效)、任务超预算、action 塞代码块、范围缩水措辞、red_windows 缺兑现票、CONTEXT 里无人认领的 D-NN。**门禁报什么就改什么,不要绕着写**——每一项在本文件都有对应条款。
 
 ⚠️ **门禁报错不要停在那里等人**:`--plan` 列的每项都是这份 PLAN 自己能改的,改完重跑。只有两类情况才停下:要推翻 CONTEXT 已锁定的 D-NN(需求变更),或报错要动别的 phase 的工件。其余自己修掉继续走。自修**写入范围 = 这份 PLAN 自己**(.planning/ 工件与模板),不触碰项目源码;**规划期不跑命令**(构建/测试归执行端),实测改为引用仓库既有事实并注明出处。phase 清单刚定过 → 先 `--phases` 看波次(同波并行,files_modified 必须零重叠,现在发现冲突比合并时便宜)。工件落点:流程记忆进 `.planning/`(不入库),业务票面进 `.scratch/<主题>-<日期>/`(入库共享)。
 
@@ -59,12 +59,15 @@ CONTEXT 每条 D-NN 必须被本 phase **至少一张票认领**并精确实现;
 
 ## 执行前预审与显式校验
 
-机械合规(`--plan` 退出码 0)不等于计划成立 —— L3 重型计划或跨模块变动执行前由编排层派**全新上下文只读子代理**(Judge 冷隔离)预审,L2 常规迭代可走增量核对(照 mm-gsd-verify「执行前预审」节;预审只报不处方),产出 `<NN-MM>-PLAN-CHECK.md`;BLOCKER 不清零不许进执行。改了 PLAN → **机器判据重跑 + 增量销号复核**(计数不降即停,R-26);phase 收敛工件在场时票级预审被取代。用户随时问「这份计划能开工吗」→ **直接调用 `mm-gsd-plan-check` 技能**(或跑 `node ~/.agents/skills/mm-gsd-loop/scripts/gsd-state-check.mjs --plan-check <PLAN>`)。
+机械合规(`--plan` 退出码 0)不等于计划成立 —— L3 重型计划或跨模块变动执行前由编排层派**全新上下文只读子代理**(Judge 冷隔离)预审,L2 常规迭代可走增量核对(照 mm-gsd-verify「执行前预审」节;预审只报不处方),产出 `<NN-MM>-PLAN-CHECK.md`;BLOCKER 不清零不许进执行。改了 PLAN → **机器判据重跑 + 增量销号复核**(计数不降即停,R-26);phase 收敛工件在场时票级预审被取代。用户随时问「这份计划能开工吗」→ **直接调用 `mm-gsd-plan-check` 技能**(或跑 `mm-gsd check --plan-check <PLAN>`)。
 
 ## 完成后
 
 - 判据:PLAN 落盘 + `--plan-check` 退出码 0 + 预审结论 `status: passed` —— 票级工件
   `.planning/<NN-MM>-PLAN-CHECK.md`,或本 phase 走了 phase 一次预审时的收敛工件
   `<NN>-REVIEW-CONVERGENCE*.md`(同一 phase 目录;R-26:收敛工件在场票级预审被取代)。
+- 拆票落盘后**先**渲染人读 TICKETS:`mm-gsd spec render --what tickets --phase <NN>`(L2/L3 必产,L1 不产);**再跑** `--plan-check`(`--plan` 同理)—— 次序反了撞门②(缺 TICKETS 判红)。
+- 阻塞边是人唯一可写的结构:改 TICKETS 的 `- **阻塞边**:` 行后先 `mm-gsd spec import --phase <NN> --dry-run` 看影响面,确认后 `mm-gsd spec import --phase <NN>` 回写 PLAN(备份 `.bak-mmgsd`)。
+- 细节(六形态命令/退出码/双哈希/只读节 vs 保留区/CI `--self-only` 回路)见 `mm-gsd-loop/references/spec-sync.md`。
 - **下一步:调用 `mm-gsd-exec`**,按四件套动手,别临场重解需求;预审没过不许进这一步。`--plan` 没转绿就进执行 = 拿执行者猜不出的契约开工。
 - 环的完整顺序只有 mm-gsd-loop 持有,这里只写自己这一步的出口。

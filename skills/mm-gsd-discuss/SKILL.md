@@ -88,6 +88,13 @@ description: "极简 GSD 讨论(决策捕获,灵魂环节):思考伙伴而非采
 - 用户纠正 → 修订工件后再确认;确认没过,收尾不算完成。
 - fast 通道(不建 REQ/CONTEXT)免确认 —— 没有工件就没有要确认的账。
 
+## 人读 SPEC(档位)
+
+- 确认门通过后:**L3 必须**渲染人读 SPEC —— `mm-gsd spec render --what spec --phase <NN> --slug <slug>`(只消费 CONTEXT);L2 不产 SPEC。
+- **L2/L3** 的 TICKETS 由 plan 侧拆票后渲染(`--what tickets`);**L1 零工件**(SPEC 与 TICKETS 都不产)。
+- 语义改动不手改 SPEC 的只读节(Problem/Solution/User Stories/决策摘要/Out of Scope):回 discuss 改 CONTEXT 再重渲染;只读节被改 → render 拒写、check 判红;人可写的只有保留区(Testing Decisions/Further Notes/人注)。
+- 细节(六形态命令/退出码/双哈希/只读节 vs 保留区/两段式 import/CI `--self-only` 回路)见 `mm-gsd-loop/references/spec-sync.md`。
+
 ## 完成后
 
 - 这一步做完的判据:决策都落成 `.planning/<NN>-CONTEXT.md` 里的 D-NN,`deferred` 收住了范围蔓延,且**确认门已过**(用户确认后才准调用下一步)。
