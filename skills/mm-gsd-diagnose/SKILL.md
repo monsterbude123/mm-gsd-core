@@ -1,7 +1,6 @@
 ---
 name: mm-gsd-diagnose
-description: "极简 GSD 诊断:异常 → 假设 → 证据 → 根因 → 修复 PLAN。诊断与修复分离,--diagnose 只出根因报告不改动代码,会话落盘支持跨上下文续做,没复现没证据不许转修复。"
-argument-hint: "[--diagnose] [list | status <slug> | continue <slug>] <症状一句话>"
+description: "极简 GSD 诊断:异常 → 假设 → 证据 → 根因 → 修复 PLAN。诊断与修复分离,--diagnose 只出根因报告不改动代码,会话落盘支持跨上下文续做,没复现没证据不许转修复。用法:mm-gsd diagnose --diagnose / list / status / continue 后接症状描述。"
 ---
 
 # MM-GSD 诊断

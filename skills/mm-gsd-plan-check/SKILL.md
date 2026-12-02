@@ -1,7 +1,6 @@
 ---
 name: mm-gsd-plan-check
 description: "极简 GSD 显式校验计划:跑机器判据(--plan-check)→ 预审缺失或 blocked 时派全新上下文的只读子代理独立复核 → 给出「能不能开工」的结论与退出码。用户问「这份计划能开工吗 / 校验一下计划 / plan check」时调它,别凭印象回答。"
-argument-hint: "[PLAN 路径或票号,如 10-01;不给则列出 .planning/ 下的 PLAN 让用户挑]"
 ---
 
 # MM-GSD 显式校验计划(plan-check)
@@ -29,7 +28,7 @@ argument-hint: "[PLAN 路径或票号,如 10-01;不给则列出 .planning/ 下�
 ### 第 1 步:跑机器判据 —— 退出码就是结论的一半
 
 ```
-node ~/.agents/skills/mm-gsd-loop/scripts/gsd-state-check.mjs --plan-check .planning/<NN-MM>-PLAN.md
+mm-gsd check --plan-check .planning/<NN-MM>-PLAN.md
 ```
 
 - **退出码 0** = 机器判据全过 **且** 预审工件 `passed` → 向用户报「✅ 可以开工」并给出预审工件路径,结束。
