@@ -123,6 +123,37 @@ function ticketsSelfOk(header, blocks) {
   return Boolean(header) && header.what === "tickets" && header.self === contentSha(ticketsSelfText(blocks));
 }
 
+/**
+ * SPEC 只读节逐节比对:哪些节的正文与「源工件重算出的期望」不符。
+ * 为什么要有它:门⑤ 以前只说「渲染区被人改」,不说是哪一节 —— 人拿到提示得自己翻源码找。
+ * 基准 = 源工件重算(同一渲染函数、同一口径);源缺失或源已变时不敢指名(那时差异可能来自源本身)。
+ */
+function changedSpecSections(doc, ctxText) {
+  let expected;
+  try { expected = buildSpecBodies(ctxText); } catch { return []; }
+  const out = [];
+  for (const key of SPEC_READONLY) {
+    const s = doc.byKey.get(key);
+    if (!s) continue;
+    if (s.body.trim() !== String(expected[key] ?? "").trim()) out.push(s.heading);
+  }
+  return out;
+}
+
+/** TICKETS 只读字段逐票比对:哪些票的只读行与 PLAN 重算出的期望不符(理由同 changedSpecSections) */
+function changedTicketBlocks(blocks, plans) {
+  const byId = new Map((plans ?? []).map((p) => [p.id, p]));
+  const out = [];
+  for (const b of blocks) {
+    const p = byId.get(b.id);
+    if (!p) continue;
+    const want = ticketReadonlyLines(p.id, planTicketFields(p));
+    const same = want.length === b.selfLines.length && want.every((l, i) => l === b.selfLines[i]);
+    if (!same) out.push(b.id);
+  }
+  return out;
+}
+
 function headerLine(src, self, what) {
   return `<!-- mm-gsd-spec src:${src} self:${self} what:${what} -->`;
 }
@@ -268,6 +299,11 @@ function edgeToDeps(text) {
   return raw.split(/[,，、\s]+/).map((s) => s.trim()).filter((s) => /^\d+-(?:R\d+|\d+)$/.test(s));
 }
 
+/** 剥字段尾部句号 —— mining 字段自带「。」,直拼进句子会连写成「。,」(人读面缺陷) */
+function trimStop(s) {
+  return String(s ?? "").trim().replace(/[。．.]+$/, "").trim();
+}
+
 /** SPEC 渲染区正文(来源:CONTEXT 的 domain/mining/D-NN/deferred) */
 function buildSpecBodies(ctxText) {
   const decisions = parseContextDecisions(ctxText);
@@ -283,10 +319,12 @@ function buildSpecBodies(ctxText) {
     .join("\n");
   const us = mining
     .map((r) => {
-      const who = stripFileLine(r["谁消费"]).trim() || "用户";
-      const need = stripFileLine(r["真实需求"]).trim() || "该需求";
-      const why = stripFileLine(r["做完长什么样"]).trim() || "达成目标";
-      return `- 作为${who}，我需要${need}，以便${why} [${r.id}]`;
+      // mining 字段自带尾部句号 → 直拼会连写成「。,」;句号归渲染器管:字段剥尾,句子补标点。
+      const who = trimStop(stripFileLine(r["谁消费"])) || "用户";
+      const need = trimStop(stripFileLine(r["真实需求"])) || "该需求";
+      const why = trimStop(stripFileLine(r["做完长什么样"])) || "达成目标";
+      // 「以便」后面接的是「做完长什么样」= 可观察结果,不是收益 → 措辞改成「以便看到<结果>」
+      return `- 作为${who}，我需要${need}，以便看到${why}。 [${r.id}]`;
     })
     .join("\n");
   const summary = decisions
@@ -468,11 +506,13 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
   const specPath = specPaths.length ? join(specsDir, specPaths[0]) : null;
   if (specPaths.length > 1) notes.push(`docs/specs/${nn}-*.md 有 ${specPaths.length} 份,只校验 ${specPaths[0]}`);
 
-  let sections = { present: [], missing: [], empty: [], ok: true, skipped: true };
+  let sections = { present: [], missing: [], empty: [], changed: [], ok: true, skipped: true };
   let us = { lines: [], missingReq: [], ok: true };
   let reqs = { referenced: [], unknown: [], ok: true };
   let srcOk = true, selfOk = true;
   let specPresent = false;
+  let specSrcOk = true, ticketsSrcOk = true;
+  let ctxText = null;          // 提到外层:门⑤ 要拿源工件重算期望正文,才能指名被改的节
 
   const specText = specPath ? readOrNull(specPath) : null;
   if (specText != null) {
@@ -486,7 +526,7 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
       present.push(def.heading);
       if (def.readonly && !s.body.trim()) empty.push(def.heading);
     }
-    sections = { present, missing, empty, ok: missing.length === 0 && empty.length === 0 };
+    sections = { present, missing, empty, changed: [], ok: missing.length === 0 && empty.length === 0 };
 
     const usBody = doc.byKey.get("us")?.body ?? "";
     const referenced = [];
@@ -516,28 +556,35 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
         if (!reqs.ok) notes.push(`未知 REQ(红):${reqs.unknown.join(",")} —— 先在 REQUIREMENTS.md 落 REQ 或回 discuss`);
       }
       const ctx = findPlanningArtifact(pl, `${nn}-CONTEXT.md`);
-      const ctxText = ctx.path ? readOrNull(ctx.path) : null;
+      ctxText = ctx.path ? readOrNull(ctx.path) : null;
       if (ctxText == null) {
         notes.push(`CONTEXT 缺失(.planning/${nn}-CONTEXT.md):跳过 src 指纹`);
       } else {
-        srcOk = header ? header.src === contentSha(ctxText) : false;
+        specSrcOk = header ? header.src === contentSha(ctxText) : false;
+        srcOk = specSrcOk;
         if (!srcOk) notes.push(`源已变(黄):CONTEXT 已改动,需重新 spec render --what spec`);
       }
     }
 
     if (!header) {
       selfOk = false;
-      if (!selfOnly) srcOk = false;
+      if (!selfOnly) { srcOk = false; specSrcOk = false; }
       notes.push("SPEC 缺 mm-gsd-spec 指纹头(红):不是 render 产出的文件");
     } else {
       selfOk = header.self === contentSha(specSelfText(doc.sections));
-      if (!selfOk) notes.push("渲染区被改(红):SPEC 只读节正文与指纹不符 —— 语义改动回 discuss 改 CONTEXT");
+      if (!selfOk) {
+        // 门⑤ 精度:逐节比对,指名被改的是哪一节(只说「被人改」= 让人自己翻源码找)。
+        // 源缺失或源已变时不敢指名 —— 那时的差异可能来自源本身,不是人改了渲染区。
+        const named = (!selfOnly && specSrcOk && ctxText != null) ? changedSpecSections(doc, ctxText) : [];
+        sections.changed = named;
+        notes.push(`渲染区被改(红):SPEC 只读节正文与指纹不符${named.length ? `(被改:${named.join("、")})` : ""} —— 语义改动回 discuss 改 CONTEXT`);
+      }
     }
   } else {
     notes.push(`未找到 docs/specs/${nn}-*.md`);
   }
 
-  let tickets = { rendered: [], planned: [], setOk: true, skipped: true };
+  let tickets = { rendered: [], planned: [], changed: [], setOk: true, skipped: true };
   let ticketsPresent = false;
   const ticketsPath = join(pl, `${nn}-TICKETS.md`);
   const ticketsText = readOrNull(ticketsPath);
@@ -561,17 +608,21 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
       if (selfOnly) {
         // src 跳过;self 仍验
       } else {
-        srcOk = (header ? header.src === planSourceSha(plans) : false) && srcOk;
+        ticketsSrcOk = header ? header.src === planSourceSha(plans) : false;
+        srcOk = specSrcOk && ticketsSrcOk;
         if (header && header.src !== planSourceSha(plans)) notes.push("源已变(黄):PLAN 集合已改动,需重新 spec render --what tickets");
       }
     }
     if (!header) {
       selfOk = false;
-      if (!selfOnly) srcOk = false;
+      if (!selfOnly) { srcOk = false; ticketsSrcOk = false; }
       notes.push("TICKETS 缺 mm-gsd-spec 指纹头(红):不是 render 产出的文件");
     } else if (!ticketsSelfOk(header, blocks)) {
       selfOk = false;
-      notes.push("渲染区被改(红):TICKETS 只读字段(标题/交付/验收/票号)与指纹不符");
+      // 门⑤ 精度:逐票比对,指名被改的是哪一票(理由同 changedSpecSections)
+      const named = (!selfOnly && ticketsSrcOk) ? changedTicketBlocks(blocks, plans) : [];
+      tickets.changed = named;
+      notes.push(`渲染区被改(红):TICKETS 只读字段(标题/交付/验收/票号)与指纹不符${named.length ? `(被改:${named.join("、")})` : ""}`);
     }
   } else {
     notes.push(`未找到 .planning/${nn}-TICKETS.md`);

@@ -1298,6 +1298,26 @@ export function runSpecSyncCases({ eqN }) {
     "2,2,true,true,true,true,true,true",
     "spec-12 import 遇 TICKETS 只读区被人改 → 拒写(dry-run 与真 import 都拒)、零写盘零丢失;--force 才覆盖并 warn");
 
+  // ---- US 文案精度:字段自带句号不连写成「。,」;「以便」后接「以便看到<做完长什么样>」 ----
+  // 单独造 phase 96 夹具:mining 字段一律以「。」结尾(真实仓的字段就是这样)——
+  // 用 phase 97 的夹具测不出毛病(它的字段没有句号),断言会没有鉴别力。
+  const CTX96 = [
+    "---", 'phase: "96"', "---", "",
+    "<domain>", "夹具领域:人读 US 的措辞。", "</domain>", "",
+    "<decisions>", "### [D-01] reversible — 甲决策", "</decisions>", "",
+    "<specifics>", "- 夹具", "</specifics>", "",
+    "<deferred>", "- 不做外部同步", "</deferred>", "",
+    "<mining>", "### REQ-61 人读 US 措辞",
+    "- **真实需求**: 人读需求。", "- **谁消费**: 团队。", "- **什么时候会废**: 无人读时。", "- **做完长什么样**: 七节齐全。",
+    "- **来源**: 用户原话「夹具」", "</mining>", "",
+  ].join("\n");
+  writeFileSync(join(pl, "96-CONTEXT.md"), CTX96, "utf8");
+  renderSpec({ root, phase: "96", slug: "us-fixture" });
+  const us96 = readFileSync(join(root, "docs", "specs", "96-us-fixture.md"), "utf8");
+  const usBody96 = us96.split("## User Stories")[1]?.split("\n## ")[0] ?? "";
+  eqN([/。，|。,/.test(usBody96), usBody96.includes("以便看到"), /以便(?!看到)/.test(usBody96)].join(","), "false,true,false",
+    "spec-13 US 行:字段尾部句号不连写成「。,」,且「以便」子句是「以便看到<做完长什么样>」");
+
   rmSync(root, { recursive: true, force: true });
 }
 
@@ -1377,6 +1397,14 @@ export function runSpecGateCases(st) {
   const gStale = gates(full, "L3");
   eqN([gStale.problems.length, has(gStale.warnings, "源工件已变")].join(","), "0,true", "spg-8 门⑤:源已变 → 黄(警告)不判红");
   writeFileSync(ctxPath, ctxOrig, "utf8");
+
+  // 门⑤ 精度:逐节比对要指名被改的是哪一节(只说「被人改」= 让人自己翻源码找)。
+  writeFileSync(specPath, specOrig.replace("夹具领域:人读 SPEC 与 TICKETS 的门。", "被人改过的只读正文。"), "utf8");
+  const namedGates = gates(full, "L3");
+  const namedRes = checkSpec({ root: full, phase: "93" });
+  eqN([has(namedGates.problems, "Problem"), (namedRes.sections.changed ?? []).join(",")].join(","), "true,Problem",
+    "spg-17 门⑤:提示指名被改的只读节(Problem),不只说「被人改」");
+  writeFileSync(specPath, specOrig, "utf8");
 
   // 门⑥:TICKETS 票集合与 PLAN 票集合按集合比(不硬编码数量)。
   rmSync(plan2Path);

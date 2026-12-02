@@ -1,4 +1,4 @@
-<!-- mm-gsd-spec src:521389d3d02be31a self:98530566436fe518 what:spec -->
+<!-- mm-gsd-spec src:521389d3d02be31a self:a99a640e724d8bc4 what:spec -->
 
 # 40 SPEC: readable-spec
 
@@ -19,9 +19,9 @@ Phase 40 给人读输出一条完整的两形态通道：discuss 确认后落人
 
 ## User Stories
 
-- 作为用户（快速确认需求落地情况）与团队（入库可读）。，我需要用户要一份能直接读、直接改的需求说明，而不是机器工件；SPEC 是同一份内容的人面。，以便`docs/specs/<NN>-<slug>.md` 存在、章节可读、无 file:line 噪音、带内容指纹。 [REQ-83]
-- 作为用户（看这批做什么、先后顺序）与执行编排（改阻塞边后回写 `depends_on`）。，我需要拆的票要有人看得懂的形态——标题、阻塞边、交付内容、验收清单，而不是只有 `files_modified` 与 verify 命令。，以便`.planning/<NN>-TICKETS.md` 与 PLAN 票一一对应、阻塞边可读、验收清单可勾、无 file:line。 [REQ-84]
-- 作为用户（改完即生效）与后续 agent（读到的工件是人确认过的版本）。，我需要人改看得懂的 SPEC/TICKETS（需求、阻塞边、验收），改动要进工件，而不是被下次渲染覆盖。，以便`--check` 指出人改与工件的差异；`--import --dry-run` 列影响面；确认后原子写回留 `.bak-mmgsd`；只读节被改判红指回 CONTEXT。 [REQ-85]
+- 作为用户（快速确认需求落地情况）与团队（入库可读），我需要用户要一份能直接读、直接改的需求说明，而不是机器工件；SPEC 是同一份内容的人面，以便看到`docs/specs/<NN>-<slug>.md` 存在、章节可读、无 file:line 噪音、带内容指纹。 [REQ-83]
+- 作为用户（看这批做什么、先后顺序）与执行编排（改阻塞边后回写 `depends_on`），我需要拆的票要有人看得懂的形态——标题、阻塞边、交付内容、验收清单，而不是只有 `files_modified` 与 verify 命令，以便看到`.planning/<NN>-TICKETS.md` 与 PLAN 票一一对应、阻塞边可读、验收清单可勾、无 file:line。 [REQ-84]
+- 作为用户（改完即生效）与后续 agent（读到的工件是人确认过的版本），我需要人改看得懂的 SPEC/TICKETS（需求、阻塞边、验收），改动要进工件，而不是被下次渲染覆盖，以便看到`--check` 指出人改与工件的差异；`--import --dry-run` 列影响面；确认后原子写回留 `.bak-mmgsd`；只读节被改判红指回 CONTEXT。 [REQ-85]
 
 ## 决策摘要
 

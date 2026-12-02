@@ -86,8 +86,14 @@ export function checkSpecGates({ root = process.cwd(), phase, tier = "L3", plann
   }
 
   // ---- 门⑤:渲染区被人改 = 红;源已变 = 黄 ----
-  if (!res.selfOk)
-    problems.push(`[spec] SPEC/TICKETS 的只读渲染区被人改(指纹与正文不符)—— 语义改动回 discuss 改 CONTEXT/PLAN 再重渲染,不要手改只读区`);
+  if (!res.selfOk) {
+    // 指名被改的是哪一节/哪一票 —— 只说「被人改」等于让人自己翻源码找(人工项:提示要能定位)。
+    const named = [...(res.sections?.changed ?? []), ...(res.tickets?.changed ?? [])];
+    const where = named.length
+      ? `被改的是:${named.join("、")}`
+      : "被改的是:只读区(逐节比对不可用:源缺失或源已变)";
+    problems.push(`[spec] SPEC/TICKETS 的只读渲染区被人改(指纹与正文不符)—— ${where} —— 语义改动回 discuss 改 CONTEXT/PLAN 再重渲染,不要手改只读区`);
+  }
   if (!res.srcOk)
     warnings.push(`[spec] 源工件已变(指纹 stale)—— 重跑 ${RENDER_SPEC} / ${RENDER_TICKETS}`);
 
