@@ -67,7 +67,7 @@ npx mm-gsd-core report "<一句话说清什么坏了>" --evidence "<你跑了什
 
 | 层 | 时点 | 管什么 | 强度 |
 |---|---|---|---|
-| **宿主 hook**(PreToolUse) | 命令执行前 | 守卫:破坏性 git(reset --hard / clean -f / stash drop / force push / 删分支 / 全量 checkout);工具遥测:纯记录每次工具调用(零上下文污染) | 环境级,agent 无法绕过 |
+| **宿主 hook**(PreToolUse) | 命令执行前 | 守卫:破坏性 git(reset --hard / clean -f / stash drop / force push / 删分支 / 全量 checkout)与**越 cwd 的递归删除**(rm -r 族;放行边界=cwd 之内与系统 Temp 之内两支柱,各自整棵子树;其他删除形态如 PowerShell Remove-Item / find -delete 目前不拦);工具遥测:纯记录每次工具调用(零上下文污染) | 环境级,agent 无法绕过 |
 | **gsd-state-check**(每步收尾) | 工件写完 | 工件契约 + 状态一致性 + 假完成信号 + **交付缺口** | 流程级 |
 | **gsd-state-check `--plan`** | PLAN 落盘 | 四件套 + read_first 完整性 / fails_when 失败方向 / files_modified 可解析 / 任务预算 / 决策保真 | 流程级 |
 | **gsd-state-check `--phases` / `--worktrees`** | 并行开工前 | depends_on 环与波次 / 同波次零重叠 / 跨 worktree 文件与 REQ 冲突 | 流程级 |
@@ -119,6 +119,9 @@ chmod +x .githooks/pre-commit && git config core.hooksPath .githooks
 7. 派活时替子代理把活想一遍 —— 那是它的工作,不是你的。你只给路径与目标。
 8. 把流程记忆 commit 进业务目录、或对被 exclude 的 `.planning/` 硬 `git add -f` —— 越权污染共享契约。
 9. 逐次循环:改一处 → 修一次 → 测一次 → 提交一次,贵的门禁插在每次改动里 —— 那是重复检查、没有新证据、只吃上下文。
+10. 拿自查 + 抽查当对抗审查用 —— 两者都只验计划内形状;带判据的机器门发布前要另派独立上下文攻计划外形状(判据形态见仓库 `docs/theory.md` T-24,源码仓有)。
+11. 判据只写单元级断言 —— CLI 接线(遮蔽、输出通道、挂载点)永远测不到;有进程级表面的判据至少要一条 spawn CLI 断言退出码的负例(T-24)。
+12. 改了源不重渲染派生件 —— 派生件指着旧源,自检红或静默错;判「是否耦合」看指纹/hash,不是凭感觉(T-20 + T-24)。
 
 ## 时效三层(自包含定义)
 

@@ -46,7 +46,14 @@ npx mm-gsd-core update --next   # 跟预发布通道(next):要新功能的人用
 npx mm-gsd-core update --local  # 只更新当前项目的安装(跳过宿主卡)
 ```
 
-**全局装着旧版、想升到最新**:先 `npm i -g mm-gsd-core` 刷新全局命令本身,再 `mm-gsd update` 刷新技能目录 —— 两个副本各走各的,少一步就有一份还是旧的。
+**全局装着旧版、想升到最新**:两个副本各走各的,少一步就有一份还是旧的 —— 先 `npm i -g mm-gsd-core`
+刷新全局命令本身,再 `mm-gsd update` 刷新技能目录。
+
+**症状:技能目录已更新、终端里的 `mm-gsd` 却认不出本版新增的子命令** —— 安装与更新
+(`install` / `update`)覆盖的都是**技能目录**(`~/.agents/skills`),**不碰 npm 全局包**。
+判别:`mm-gsd doctor` 会打印已装版本/来源/与当前包的差异(它已区分「装的是更新的」与「装的是旧版」);
+或直接 `mm-gsd --help` 看有没有新命令。确认后 `npm i -g mm-gsd-core@latest`(正式通道)或
+`@next`(预发布通道)刷新全局命令,再 `mm-gsd update` 刷新技能目录。
 
 **⚠️ 0.7.7 及更早的全局命令无法自救**:registry 对齐逻辑是 0.7.8 才进 update 的 ——
 旧版的 update 只会拿自己包里那份(0.7.x)盖回去,跑多少遍都停在旧版。存量机器的

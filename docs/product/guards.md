@@ -4,7 +4,7 @@
 
 ## 拦截哪些
 
-安装时加 `--hooks` 即装(见[安装与更新](install-update.md)),本机所有项目生效。被拦的主要是破坏性 git 操作族:
+安装时加 `--hooks` 即装(见[安装与更新](install-update.md)),本机所有项目生效。被拦的主要是破坏性 git 操作族与越工作树的递归删除:
 
 | 操作 | 为什么拦 |
 |---|---|
@@ -15,8 +15,13 @@
 | 强删分支 / 引用 | 不可逆删除,确认已合并或已备份再删 |
 | 全量重置工作区(`checkout .` / `restore .` / `checkout -f` / `switch --discard-changes`) | 一次丢掉所有未提交改动 |
 | 推保护分支(main / master / develop) | 保护分支的变更走流程,不由单方强推(`--force-with-lease` 不拦) |
+| 越当前目录(cwd)之外的递归删除(`rm -r` 族) | 不可恢复(git 也救不回)——放行边界是 **cwd 之内** 与 **系统 Temp 之内**两支柱(各自整棵子树放行),cwd 与 Temp 之外一律拦 |
 
 每条拦截都给理由:**为什么危险 + 出路是什么**。
+
+**删除守卫的判定面只覆盖 `rm -r` 族** —— PowerShell 的 `Remove-Item -Recurse`、`find -delete`、
+代码里的 `fs.rmSync` 目前**不拦**。守卫的真边界是 **cwd**(不是 git 工作树):cwd 之内与系统 Temp
+之内放行(各自整棵子树),之外拦。
 
 ## 行为边界
 
