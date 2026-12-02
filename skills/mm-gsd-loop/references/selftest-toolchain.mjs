@@ -101,14 +101,19 @@ export function runToolchainCases(t) {
     mkdirSync(join(d, "src", "app", "[locale]"), { recursive: true });
     writeFileSync(join(d, "src", "app", "[locale]", "a.css"), "x\n");
     mkdirSync(join(d, ".planning"), { recursive: true });
+    // I-025:.planning/ 被 .gitignore 整体忽略 —— 已存在的不入库产物必须跳过而非让 stage 失败
+    writeFileSync(join(d, ".gitignore"), ".planning/\n");
+    writeFileSync(join(d, ".planning", "41-TICKETS.md"), "t\n");
     // files_modified 用 CRLF 行尾(使用方踩的坑)且含 [locale] 形状路径;docs/not-yet.md 不存在也不在索引
-    writeFileSync(join(d, ".planning", "14-01-PLAN.md"), '---\r\nphase: "14"\r\nplan: "01"\r\nfiles_modified:\r\n  - src/app/[locale]/a.css\r\n  - docs/not-yet.md\r\n---\r\n\r\n### T1 事\r\n- **files**: src/app/[locale]/a.css\r\n- **read_first**: src/app/[locale]/a.css\r\n- **action**: 做\r\n- **verify**: node a.mjs\r\n- **fails_when**: 退出码非 0\r\n- **done**: ok\r\n');
+    writeFileSync(join(d, ".planning", "14-01-PLAN.md"), '---\r\nphase: "14"\r\nplan: "01"\r\nfiles_modified:\r\n  - src/app/[locale]/a.css\r\n  - docs/not-yet.md\r\n  - .planning/41-TICKETS.md\r\n---\r\n\r\n### T1 事\r\n- **files**: src/app/[locale]/a.css\r\n- **read_first**: src/app/[locale]/a.css\r\n- **action**: 做\r\n- **verify**: node a.mjs\r\n- **fails_when**: 退出码非 0\r\n- **done**: ok\r\n');
     const STAGE = fileURLToPath(new URL("../../mm-gsd-exec/scripts/mm-gsd-stage.mjs", import.meta.url));
     const runTool = (script, args) => { const r = spawnSync(process.execPath, [script, ...args], { cwd: d, encoding: "utf8" }); return { code: r.status, out: String(r.stdout || "") + String(r.stderr || "") }; };
     const r1 = runTool(STAGE, ["--ticket", "14-01"]);
     // phase 36(REQ-75/D-01):stage 改走票级隔离索引 —— 暂存视图从工具自己的输出看,共享主索引零写入
     eqN(r1.code === 0 && r1.out.includes("A  src/app/[locale]/a.css") && sh(["diff", "--cached", "--name-only"]).trim() === "", true, "stage 按票面 literal 暂存走隔离索引(共享主索引零写入)");
     eqN(r1.code === 0 && r1.out.includes("跳过"), true, "stage 对不存在路径跳过不报错");
+    // I-025:已存在但被 .gitignore 忽略的路径跳过并显式报「忽略」,exit 0(不静默计成暂存)
+    eqN(r1.code === 0 && r1.out.includes("忽略") && r1.out.includes(".planning/41-TICKETS.md"), true, "stage 对已存在但被 .gitignore 忽略的路径跳过并显式报「忽略」(exit 0)");
     // ---- R 票票号格式孪生(36-R1,I-023):正则认点修 <NN>-Rk;常规 NN-MM 零变化;杂牌照拒 ----
     writeFileSync(join(d, "c.txt"), "c\n");
     const mkT = (n) => writeFileSync(join(d, ".planning", `${n}-PLAN.md`), `---\nphase: "${n.split("-")[0]}"\nplan: "${n.split("-")[1]}"\nfiles_modified:\n  - c.txt\n---\n\n### T1 事\n- **files**: c.txt\n`);
@@ -146,7 +151,7 @@ export function runToolchainCases(t) {
   // ---- commit 工具(phase 14 D-02,#18):受限放行 —— 真仓 + core.hooksPath 必败钩子:清单内 FAST_PATH --no-verify 重试;清单外/提取空集 exit 2 停下 ----
   {
     const COMMIT = fileURLToPath(new URL("../../mm-gsd-exec/scripts/mm-gsd-commit.mjs", import.meta.url));
-    const mkRepo = (hookBody, rwEntry, ticket = "14-01") => {
+    const mkRepo = (hookBody, rwEntry, ticket = "14-01", extraPaths = []) => {
       const d = mkdtempSync(join(tmpdir(), "mm-gsd-cmt-"));
       const sh = (args) => { const r = spawnSync("git", args, { cwd: d, encoding: "utf8" }); if (r.status !== 0) throw new Error("git " + args.join(" ") + ": " + r.stderr); return r.stdout; };
       sh(["init", "-q"]); sh(["config", "user.name", "t"]); sh(["config", "user.email", "t@t"]);
@@ -157,7 +162,8 @@ export function runToolchainCases(t) {
       }
       mkdirSync(join(d, ".planning"), { recursive: true });
       writeFileSync(join(d, "a.mjs"), "x\n");
-      writeFileSync(join(d, ".planning", `${ticket}-PLAN.md`), `---\nphase: "${ticket.split("-")[0]}"\nplan: "${ticket.split("-")[1]}"\nfiles_modified:\n  - a.mjs\ndepends_on: []\n` + rwEntry + '---\n\n### T1 事\n- **files**: a.mjs\n- **read_first**: a.mjs\n- **action**: 做\n- **verify**: node a.mjs\n- **fails_when**: 退出码非 0\n- **done**: ok\n');
+      const fmPaths = ["a.mjs", ...extraPaths].map((p) => "  - " + p).join("\n");
+      writeFileSync(join(d, ".planning", `${ticket}-PLAN.md`), `---\nphase: "${ticket.split("-")[0]}"\nplan: "${ticket.split("-")[1]}"\nfiles_modified:\n${fmPaths}\ndepends_on: []\n` + rwEntry + '---\n\n### T1 事\n- **files**: a.mjs\n- **read_first**: a.mjs\n- **action**: 做\n- **verify**: node a.mjs\n- **fails_when**: 退出码非 0\n- **done**: ok\n');
       sh(["commit", "--allow-empty", "-q", "-m", "init"]);   // 先落 init:hooksPath 还没配,必败钩子不拦空提交
       if (hooksPath) sh(["config", "core.hooksPath", hooksPath]);
       const run = () => { const r = spawnSync(process.execPath, [COMMIT, "--ticket", ticket, "--message", `feat(${ticket}): c1`], { cwd: d, encoding: "utf8" }); return { code: r.status, out: String(r.stdout || "") + String(r.stderr || "") }; };
@@ -184,6 +190,13 @@ export function runToolchainCases(t) {
     r = E.run();
     eqN(r.code === 0 && E.sh(["rev-list", "--count", "HEAD"]).trim() === "2", true, "commit 票号认点修 R 票格式(13-R1 正常通道提交落地)");
     E.clean();
+    // ---- I-025:票面含已存在但被 .gitignore 忽略的路径,commit 仍走正常通道提交(忽略路径跳过,不挡路) ----
+    const F = mkRepo(null, "", "41-01", [".planning/41-TICKETS.md"]);
+    writeFileSync(join(F.d, ".gitignore"), ".planning/\n");
+    writeFileSync(join(F.d, ".planning", "41-TICKETS.md"), "t\n");
+    r = F.run();
+    eqN(r.code === 0 && r.out.includes("忽略") && F.sh(["rev-list", "--count", "HEAD"]).trim() === "2", true, "commit 对含被 .gitignore 忽略路径的票仍正常提交(忽略路径跳过,不走失败通道)");
+    F.clean();
     const cBad = (() => { const s = spawnSync(process.execPath, [COMMIT, "--ticket", "abc", "--message", "x"], { cwd: tmpdir(), encoding: "utf8" }); return { code: s.status, out: String(s.stdout || "") + String(s.stderr || "") }; })();
     eqN(cBad.code === 1 && cBad.out.includes("用法"), true, "commit 杂牌票号 abc 照拒");
   }
@@ -221,8 +234,10 @@ export function runToolchainCases(t) {
     let r = run(["--phase", "15", "--wave", "3", "--dry"]);
     const shFile = join(d, "gen.sh");
     writeFileSync(shFile, r.out);
-    let bn = spawnSync("bash", ["-n", shFile.split("\\").join("/")], { encoding: "utf8" });
-    eqN(r.out.startsWith(`cd '.worktrees/it'\\''s q'`) && bn.status === 0, true, "含单引号路径的 cwd 生成合法脚本(转义 + bash -n 过)");
+    // I-027:脚本内容走 stdin 交给 bash -n,不把 Windows 绝对路径当参数(WSL bash 打不开 C:/…);
+    // bash 不可用(bn.error)也判红,不做条件跳过——零数据输入不能假绿。
+    let bn = spawnSync("bash", ["-n"], { input: r.out, encoding: "utf8" });
+    eqN(r.out.startsWith(`cd '.worktrees/it'\\''s q'`) && !bn.error && bn.status === 0, true, "含单引号路径的 cwd 生成合法脚本(转义 + bash -n 过)");
     // 用例 2:多行 batch_verify 逐行落脚本,空行跳过(不终止收集)
     writeFileSync(join(d, ".planning", "15-01-PLAN.md"), fm("", "batch_verify: echo one\n\n  echo two"));
     r = run(["--phase", "15", "--wave", "3", "--dry"]);

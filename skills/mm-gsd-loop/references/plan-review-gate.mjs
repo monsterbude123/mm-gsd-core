@@ -9,6 +9,8 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
+import { parseFrontmatterRaw } from "./ssot.mjs";
+import { depsFromPlanText } from "./worktree-view.mjs";
 
 const CODE_PATH = /\.(?:mjs|cjs|js|ts|mts|json|md|ya?ml|html|css|txt)$/;
 // A repo-level command already covers every deliverable, so it is not evidence of a blind verify.
@@ -648,6 +650,105 @@ function checkExitCodeAdjacency(tasks, problems) {
   }
 }
 
+// ---- sequencing: CONTEXT 的 <sequencing> 阶段序与票号对齐 -----------------------
+// T-41-02-A/B:阶段划分本身错了(如「部署档位」排在「模块化」之前)时,票间 depends_on 仍自洽、
+// 14 族门禁全绿。判据:phase 票数 ≥3 且 CONTEXT 无 <sequencing> → advisory(历史 phase 不追溯);
+// 有 <sequencing> 时,本票必须被且只被一个阶段行点名,depends_on 不得指向更晚阶段的票。
+const REPAIR_ID = /^.*-R\d+$/;
+
+function sequencingSection(contextText) {
+  const m = String(contextText ?? "").match(/<sequencing>([\s\S]*?)<\/sequencing>/i);
+  return m ? m[1] : null;
+}
+
+function parseSequencingRows(section) {
+  const table = [];
+  for (const line of section.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t.startsWith("|")) continue;
+    table.push(t.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim()));
+  }
+  if (!table.length) return { ticketCol: -1, rows: [] };
+  const ticketCol = table[0].findIndex((c) => c.includes("票"));
+  const rows = table.slice(1).filter((cells) => /^S\d+$/.test(cells[0] ?? ""));
+  return { ticketCol, rows };
+}
+
+export function checkSequencing(planText, ctx, problems) {
+  const fm = parseFrontmatterRaw(planText) ?? {};
+  const planId = String(ctx.planId ?? "").trim() || (fm.phase && fm.plan ? `${fm.phase}-${fm.plan}` : "");
+  if (!planId) return; // 读不到票号:判不了不猜
+  const phase = planId.split("-")[0];
+  const section = sequencingSection(ctx.contextText);
+
+  if (section === null) {
+    const ids = new Set();
+    if (!REPAIR_ID.test(planId)) ids.add(planId);
+    for (const s of ctx.siblings ?? []) {
+      const sfm = parseFrontmatterRaw(s);
+      if (!sfm) continue; // 兄弟票 frontmatter 解析失败 → 跳过,不猜
+      const sid = sfm.phase && sfm.plan ? `${sfm.phase}-${sfm.plan}` : "";
+      if (!sid || sid.split("-")[0] !== phase) continue;
+      if (REPAIR_ID.test(sid)) continue; // 点修票不计入常规票数
+      ids.add(sid);
+    }
+    if (ids.size >= 3) {
+      problems.push({
+        family: "sequencing",
+        severity: "advisory",
+        msg: `phase ${phase} 有 ${ids.size} 张常规 PLAN 票,但 CONTEXT 缺 <sequencing> 阶段序 → 阶段划分对不对机器判不了(≥3 票时必须填)`,
+      });
+    }
+    return;
+  }
+
+  // 点修票只修既有事实,不参与阶段序判定(与 R 票批图/研究门豁免同法理)
+  if (REPAIR_ID.test(planId)) return;
+
+  const { ticketCol, rows } = parseSequencingRows(section);
+  const stagesByTicket = new Map();
+  for (const cells of rows) {
+    const stage = Number(cells[0].slice(1));
+    const cell = ticketCol >= 0 ? cells[ticketCol] ?? "" : "";
+    for (const m of cell.matchAll(/(\d+-(?:R\d+|\d+))/g)) {
+      const id = m[1];
+      if (!stagesByTicket.has(id)) stagesByTicket.set(id, []);
+      stagesByTicket.get(id).push(stage);
+    }
+  }
+
+  const mine = stagesByTicket.get(planId) ?? [];
+  if (mine.length === 0) {
+    problems.push({
+      family: "sequencing",
+      severity: "blocker",
+      msg: `本票 ${planId} 未被 CONTEXT <sequencing> 的任何阶段行点名 → 阶段序无从推导`,
+    });
+    return;
+  }
+  if (mine.length > 1) {
+    problems.push({
+      family: "sequencing",
+      severity: "blocker",
+      msg: `本票 ${planId} 在 CONTEXT <sequencing> 里被 ${mine.length} 行点名(阶段 S${mine.join("/S")}) → 一张票只能属于一个阶段`,
+    });
+    return;
+  }
+
+  const myStage = mine[0];
+  for (const dep of depsFromPlanText(planText)) {
+    const depStages = stagesByTicket.get(dep);
+    if (!depStages || !depStages.length) continue; // 依赖不在阶段表里:不在本门射程
+    if (depStages.some((s) => s > myStage)) {
+      problems.push({
+        family: "sequencing",
+        severity: "blocker",
+        msg: `本票 ${planId} 属阶段 S${myStage},但 depends_on 指向更晚阶段的 ${dep}(S${depStages.join("/S")}) → 依赖逆序`,
+      });
+    }
+  }
+}
+
 export function checkPlanQuality(planText, ctx = {}) {
   const { lines, tasks } = parsePlan(planText);
   ctx = { ...ctx, planText };
@@ -666,6 +767,7 @@ export function checkPlanQuality(planText, ctx = {}) {
   checkCitedNumber(tasks, ctx, problems);
   checkDeadTrigger(tasks, ctx, problems);
   checkExitCodeAdjacency(tasks, problems);
+  checkSequencing(planText, ctx, problems);
   return { problems, tasks: tasks.length };
 }
 

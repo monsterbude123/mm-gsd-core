@@ -13,9 +13,9 @@ description: 定时轮换评审五步环的一个格子：每轮从 discuss/plan
 1. **选格** —— 跑 `next-stage.mjs next` 拿 stage；完成判据：stdout JSON 的 `data.stage` 属五格且 ≠ 上次（幂等：本轮 `land` 前重复跑返回同一格）。
 2. **载规则** —— 读 `~/.trae-cn/user_rules/` 下全部 `rule-*.md` + 仓根 `AGENTS.md`；完成判据：后续每条发现都能引用具体规则条目。
 3. **读演化** —— 跑 `understanding.mjs get` 取锚点（null 则取最近 20 条 commit 起步），用它到 HEAD 的范围读 commit msg、提炼演化方向，**追加**一节到 `.issue/UNDERSTANDING.md` 后跑 `understanding.mjs set` 记下新 HEAD；完成判据：新节含 commit 范围与方向判断，旧节一字不动。
-4. **评审** —— 按 `references/review-checklist.md` 逐项评该格的 SKILL/scripts/门禁/文档，产出 issue 草稿；完成判据：每条草稿带可复核证据（file:line 或命令输出）。
+4. **评审** —— 按 `references/review-checklist.md` 逐项评该格的 SKILL/scripts/门禁/文档（先过一遍 `references/execution-lessons.md` 的证据纪律），产出 issue 草稿；完成判据：每条草稿带可复核证据（file:line 或命令输出）。
 5. **自审** —— 只列证据逐条核对：证据真实？规则依据在？与 `.issue/INDEX.md` 已有条目重复？站不住的删或降级，不补写新结论。
-6. **对抗** —— 派一个全新上下文子代理，喂 `references/adversarial-brief.md` 任务书 + 草稿与源文件路径（不带自审倾向）；完成判据：拿到逐条 keep/drop 裁决表 + 至少 2 条盲区。
+6. **对抗** —— 派一个全新上下文子代理，喂 `references/adversarial-brief.md` 任务书 + 草稿与源文件路径（不带自审倾向，按 execution-lessons 条 9 死判据核草稿无比较级/排序词）；完成判据：拿到逐条 keep/drop 裁决表（裁决行数 = 草稿条数）+ 至少 2 条盲区。
 7. **落盘** —— 过双审的草稿：`next-issue-id.mjs` 取号（取号后立即写文件，编号即文件名）→ 写 `.issue/ISSUE-NNN.md` → `.issue/INDEX.md` 追加一行 → **必跑** `next-stage.mjs land`（零发现也要跑，否则轮换卡在原格）。
 
 **分叉**：对抗全推翻 → 0 issue 也算完成，`land` 照跑；脚本报 `state_corrupt` → 按其 hint 重建状态再跑；首跑无锚点 → 走步骤 3 的 null 分支；发现的问题想直接修 → 停，本技能只落 issue。
@@ -35,5 +35,6 @@ node .agents/skills/stage-rotation-review/scripts/next-issue-id.mjs       # 取�
 
 - `references/review-checklist.md` —— 五格各自的评审面、不完善/造轮子判据、issue 模板
 - `references/adversarial-brief.md` —— 对抗子代理任务书（宁可推翻不可放行）
+- `references/execution-lessons.md` —— 实操经验（两轮蒸馏：证据绑定快照、拆半诊断、锚点一致性、跨格发现）
 
 > 反馈：本技能随 mm-gsd-core 仓库走。发现问题开 issue：https://github.com/monsterbude123/mm-gsd-core/issues

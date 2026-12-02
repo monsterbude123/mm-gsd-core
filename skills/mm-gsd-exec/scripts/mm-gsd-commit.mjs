@@ -184,6 +184,7 @@ function runLocked() {
   }
   let staged = 0;
   const skipped = [];
+  const ignored = [];
   for (const p of paths) {
     if (!existsSync(p)) {
       const ls = git(["ls-files", "--", `:(literal)${p}`], isoEnv());
@@ -191,12 +192,23 @@ function runLocked() {
     }
     const r = git(["add", "--", `:(literal)${p}`], isoEnv());
     if (r.status !== 0) {
+      // I-025:被 .gitignore 忽略的路径不是失败 —— 先照常 add,命中 gitignore 签名再用
+      // check-ignore(process.env,非隔离索引)二次确认;其余 add 失败保持原失败路径。
+      const msg = String(r.stderr || "") + String(r.stdout || "");
+      if (/ignored by one of your \.gitignore files/i.test(msg)) {
+        const ci = git(["check-ignore", "-q", "--", p], process.env);
+        if (ci.status === 0) { ignored.push(p); continue; }
+      }
       console.error(`✗ git add 失败(${p}):${(r.stderr || r.stdout || "").trim()}`);
       return 1;
     }
     staged++;
   }
-  console.log(`✓ 暂存 ${staged}/${paths.length} 条` + (skipped.length ? `;跳过 ${skipped.length} 条(不在磁盘也不在索引):${skipped.join(", ")}` : ""));
+  if (staged === 0 && ignored.length === paths.length) {
+    console.error(`✗ 本票 files_modified 全部被 .gitignore 忽略,没有可提交的内容:${ignored.join(", ")}`);
+    return 1;
+  }
+  console.log(`✓ 暂存 ${staged}/${paths.length} 条` + (skipped.length ? `;跳过 ${skipped.length} 条(不在磁盘也不在索引):${skipped.join(", ")}` : "") + (ignored.length ? `;忽略 ${ignored.length} 条(被 .gitignore 忽略):${ignored.join(", ")}` : ""));
 
   const wtree = git(["write-tree"], isoEnv());
   if (wtree.status !== 0) {

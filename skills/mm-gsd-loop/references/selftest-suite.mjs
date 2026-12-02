@@ -86,6 +86,59 @@ export function runReviewGateCases({ eqN }) {
   eqN(r4.problems.some((p) => p.family === "F1-verify-blind"), true, "rgv-4 verify 不碰交付文件判 F1 盲验");
 }
 
+/** sequencing 阶段序门用例组(41-02):缺节只黄、未点名/重复/逆序判红、R 票豁免 */
+export function runSequencingGateCases({ eqN }) {
+  const plan = (phase, planNo, depends = "[]") => [
+    "---", `phase: "${phase}"`, `plan: "${planNo}"`, "goal: 夹具票", "files_modified:", "  - bin/x.mjs",
+    `depends_on: ${depends}`, "cwd: .", "---", "", "## T1 夹具", "", "- **files**: bin/x.mjs",
+    "- **action**: 改 bin/x.mjs", "- **verify**: node -e \"1\"", "- **done**: 夹具",
+  ].join("\n");
+  const sib = (phase, planNo) => ["---", `phase: "${phase}"`, `plan: "${planNo}"`, "---", "", "## T1 兄弟票", ""].join("\n");
+  const ctxWith = (rows) => [
+    "**Gathered:** 2026-12-03",
+    "<sequencing>",
+    "| 阶段 | 内容 | 票 | 顺序依据 | 完成判据 | 可并行 |",
+    "|---|---|---|---|---|---|",
+    ...rows,
+    "</sequencing>",
+  ].join("\n");
+
+  // 无 <sequencing> + 3 张常规票 → advisory(黄),不判红
+  const s1 = checkPlanQuality(plan("41", "01"), { baseline: new Map(), siblings: [sib("41", "02"), sib("41", "03")] })
+    .problems.filter((p) => p.family === "sequencing");
+  eqN(s1.length, 1, "seq-1 无 sequencing + 3 张常规票 → 恰好一条 sequencing 发现");
+  eqN(s1[0]?.severity, "advisory", "seq-1b 缺节的 sequencing 发现是 advisory(黄,不拦)");
+
+  // 有节 + 本票未被点名 → 非 advisory(直接红)
+  const s2 = checkPlanQuality(plan("41", "01"), {
+    baseline: new Map(),
+    contextText: ctxWith(["| S0 | 模板 | 41-02 | 事实甲 | 判据甲 | 否 |", "| S1 | 门禁 | 41-03 | 事实乙 | 判据乙 | 否 |"]),
+  }).problems.filter((p) => p.family === "sequencing");
+  eqN(s2.length > 0, true, "seq-2 有节但本票未被点名 → 有 sequencing 发现");
+  eqN(s2.every((p) => p.severity !== "advisory"), true, "seq-2b 未点名是 blocker,不是 advisory");
+
+  // 有节 + depends_on 指向更晚阶段 → 红
+  const s3 = checkPlanQuality(plan("41", "02", '["41-01"]'), {
+    baseline: new Map(),
+    contextText: ctxWith(["| S0 | 门禁 | 41-02 | 事实甲 | 判据甲 | 否 |", "| S1 | 模板 | 41-01 | 事实乙 | 判据乙 | 否 |"]),
+  }).problems.filter((p) => p.family === "sequencing");
+  eqN(s3.length > 0, true, "seq-3 depends_on 指向更晚阶段 → 判逆序");
+
+  // 有节 + 同阶段/正序 → 0 条 sequencing 发现
+  const s4 = checkPlanQuality(plan("41", "02", '["41-01"]'), {
+    baseline: new Map(),
+    contextText: ctxWith(["| S0 | 模板 | 41-01 | 事实甲 | 判据甲 | 否 |", "| S1 | 门禁 | 41-02 | 事实乙 | 判据乙 | 是 |"]),
+  }).problems.filter((p) => p.family === "sequencing");
+  eqN(s4.length, 0, "seq-4 阶段正序且本票被点名 → 零 sequencing 发现");
+
+  // R 票未被点名 → 不因 sequencing 判红
+  const s5 = checkPlanQuality(plan("41", "R1"), {
+    baseline: new Map(),
+    contextText: ctxWith(["| S0 | 模板 | 41-01 | 事实甲 | 判据甲 | 否 |", "| S1 | 门禁 | 41-02 | 事实乙 | 判据乙 | 是 |"]),
+  }).problems.filter((p) => p.family === "sequencing");
+  eqN(s5.length, 0, "seq-5 点修票 41-R1 未被点名 → 不判红(阶段序不约束 R 票)");
+}
+
 /** phase 级收敛用例组(28-11):收敛取代票级、停滞升级、machine 分类降级、祖父路径 */
 export function runConvergenceCases({ eqN }) {
   const dir = mkdtempSync(join(tmpdir(), "ar-conv-"));

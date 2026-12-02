@@ -90,6 +90,7 @@ const isoEnv = () => ({ ...process.env, GIT_INDEX_FILE: idxPath });
 
 let staged = 0;
 const skipped = [];
+const ignored = [];
 const statusLines = [];
 let failMsg = null;
 try {
@@ -106,10 +107,20 @@ try {
       }
       const r = gitEnv(["add", "--", `:(literal)${p}`], isoEnv());
       if (r.status !== 0) {
+        // I-025:被 .gitignore 忽略的路径不是失败 —— 先照常 add,命中 gitignore 签名再用
+        // check-ignore 二次确认(对已跟踪文件 add 会成功,不会走到这里,避免误判 force-add 的老文件)。
+        const msg = String(r.stderr || "") + String(r.stdout || "");
+        if (/ignored by one of your \.gitignore files/i.test(msg)) {
+          const ci = gitEnv(["check-ignore", "-q", "--", p], process.env);
+          if (ci.status === 0) { ignored.push(p); continue; }
+        }
         failMsg = `✗ git add 失败(${p}):${(r.stderr || r.stdout || "").trim()}`;
         break;
       }
       staged++;
+    }
+    if (!failMsg && staged === 0 && ignored.length === paths.length) {
+      failMsg = `✗ 本票 files_modified 全部被 .gitignore 忽略,没有可暂存的内容:${ignored.join(", ")}`;
     }
     if (!failMsg) {
       const st = gitEnv(["status", "--porcelain"], isoEnv());
@@ -126,7 +137,7 @@ if (failMsg) {
   process.exit(1);
 }
 
-console.log(`✓ 暂存 ${staged}/${paths.length} 条(隔离索引,共享 .git/index 零写入)` + (skipped.length ? `;跳过 ${skipped.length} 条(不在磁盘也不在索引):${skipped.join(", ")}` : ""));
+console.log(`✓ 暂存 ${staged}/${paths.length} 条(隔离索引,共享 .git/index 零写入)` + (skipped.length ? `;跳过 ${skipped.length} 条(不在磁盘也不在索引):${skipped.join(", ")}` : "") + (ignored.length ? `;忽略 ${ignored.length} 条(被 .gitignore 忽略):${ignored.join(", ")}` : ""));
 if (statusLines.length) {
   console.log("本票暂存视图(git status --porcelain):");
   for (const l of statusLines) console.log("  " + l);
