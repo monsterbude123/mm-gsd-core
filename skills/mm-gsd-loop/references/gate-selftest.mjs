@@ -20,8 +20,8 @@ import { fileURLToPath } from "node:url";
 const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
 
 /** 跑一遍自测,返回失败条数 */
-// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
-const SELFTEST_CASES_TOTAL = 598;
+// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
+const SELFTEST_CASES_TOTAL = 601;
 
 export function runSelfTest(splitDeps) {
   const { eq, eqN, eqArr, st } = mkAssert();

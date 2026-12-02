@@ -8,7 +8,7 @@
 //           parseDeferred(debt-panel)
 //   PLAN:   parsePlan(plan-review-gate, headingLevel:4)/ depsFromPlanText + deriveWaves(worktree-view)/
 //           planFieldsFromText(ssot)
-//   REQ:    reqIdsFromText / reqIdsWholeText(ssot)
+//   REQ:    reqIdsWholeText(ssot) —— 存在性口径一律全文(baseline 是核销口径,不是不存在)
 // 渲染专用逻辑(本文件自写,各带孪生):Markdown 节切分、file:line 剥离、双哈希投影。
 //
 // 双哈希(D-09):头 `<!-- mm-gsd-spec src:<sha16> self:<sha16> what:spec|tickets -->`。
@@ -25,7 +25,6 @@ import {
   contentSha,
   atomicWriteText,
   planFieldsFromText,
-  reqIdsFromText,
   reqIdsWholeText,
   listPlanningArtifacts,
   findPlanningArtifact,
@@ -113,6 +112,15 @@ function specSelfText(sections) {
 /** TICKETS 只读投影:标题行到阻塞边之前的全部原始行(含字段续行) —— 逐字比,不重排 */
 function ticketsSelfText(blocks) {
   return blocks.map((b) => b.selfLines.join("\n")).join("\n\n");
+}
+
+/**
+ * TICKETS 只读区指纹是否与正文相符 —— render / check / import 三处共用一个口径。
+ * 为什么要有它:import 以前没有这道守卫,人改只读区 → import 静默覆盖 → 改动消失且事后全绿(G-40-3);
+ * 三处各写一份判据必然漂移,所以口径住这一个函数。
+ */
+function ticketsSelfOk(header, blocks) {
+  return Boolean(header) && header.what === "tickets" && header.self === contentSha(ticketsSelfText(blocks));
 }
 
 function headerLine(src, self, what) {
@@ -410,8 +418,7 @@ export function renderTickets({ root = process.cwd(), phase, force = false } = {
     const oldText = readFileSync(ticketsPath, "utf8");
     const oldHeader = parseHeader(oldText);
     existing = parseTicketsDoc(stripHeader(oldText));
-    const currentSelf = contentSha(ticketsSelfText(existing));
-    if (!oldHeader || oldHeader.what !== "tickets" || oldHeader.self !== currentSelf) {
+    if (!ticketsSelfOk(oldHeader, existing)) {
       if (!force) {
         return renderError(2, [
           `拒绝覆盖 ${ticketsPath}:只读渲染区已被修改(self 不符)。`,
@@ -500,7 +507,10 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
       if (reqText == null) {
         notes.push("REQUIREMENTS.md 缺失:跳过 REQ 存在性检查");
       } else {
-        const known = new Set(reqIdsFromText(reqText));
+        // 存在性口径 = 该 REQ 在 REQUIREMENTS.md 里出现过 → 用全文(reqIdsWholeText)。
+        // baseline 行是**核销口径**(那条需求已交付),不是**存在性口径**(它仍然存在)——
+        // 拿 reqIdsFromText 判存在会把已交付的 REQ 判成「不存在」,与机器门两套结论(G-40-2)。
+        const known = new Set(reqIdsWholeText(reqText));
         reqs.unknown = reqs.referenced.filter((id) => !known.has(id));
         reqs.ok = reqs.unknown.length === 0;
         if (!reqs.ok) notes.push(`未知 REQ(红):${reqs.unknown.join(",")} —— 先在 REQUIREMENTS.md 落 REQ 或回 discuss`);
@@ -559,7 +569,7 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
       selfOk = false;
       if (!selfOnly) srcOk = false;
       notes.push("TICKETS 缺 mm-gsd-spec 指纹头(红):不是 render 产出的文件");
-    } else if (header.what !== "tickets" || header.self !== contentHashOfTickets(blocks)) {
+    } else if (!ticketsSelfOk(header, blocks)) {
       selfOk = false;
       notes.push("渲染区被改(红):TICKETS 只读字段(标题/交付/验收/票号)与指纹不符");
     }
@@ -574,10 +584,6 @@ export function checkSpec({ root = process.cwd(), phase, planningDir, selfOnly =
     specPresent, ticketsPresent,
     specPath, ticketsPath,
   };
-}
-
-function contentHashOfTickets(blocks) {
-  return contentSha(ticketsSelfText(blocks));
 }
 
 // ---- import:只回写 TICKETS 的阻塞边 → PLAN depends_on,并全 phase 重推 wave ----
@@ -618,13 +624,15 @@ function currentWave(text) {
 }
 
 /**
- * import --phase NN [--dry-run]:
+ * import --phase NN [--dry-run] [--force]:
  * 1) TICKETS 的阻塞边 → 各 PLAN depends_on;
  * 2) deriveWaves 按同 phase 全部票面重推 wave(禁单票重推);
  * 3) PLAN 写盘 atomicWriteText + .bak-mmgsd;回写后更新 TICKETS 头 src/self。
  * 未知 REQ 判红、不自动补(D-12);dry-run 只列影响面,零写盘。
+ * G-40-3:写盘前必须有 render 同款 self 守卫 —— TICKETS 只读区被人改就拒写(否则静默覆盖=丢数据,
+ * 且事后 check/plan-check 全绿,人以为自己改的还在);--force 才覆盖并 warn。
  */
-export function importTickets({ root = process.cwd(), phase, dryRun = false } = {}) {
+export function importTickets({ root = process.cwd(), phase, dryRun = false, force = false } = {}) {
   const notes = [], warnings = [];
   const nn = String(phase ?? "");
   if (!PHASE_RE.test(nn)) return renderError(2, ["--phase 必须是两位以上数字"]);
@@ -635,10 +643,23 @@ export function importTickets({ root = process.cwd(), phase, dryRun = false } = 
   const plans = loadPhasePlans({ root, phase: nn });
   if (!plans.length) return renderError(1, [`没有 .planning/${nn}-*-PLAN.md —— 没有可回写的票面`]);
 
+  // ---- G-40-3:只读区 self 守卫(dry-run 与真 import 都先过这一关)----
+  const blocks = parseTicketsDoc(stripHeader(ticketsText));
+  if (!ticketsSelfOk(parseHeader(ticketsText), blocks)) {
+    if (!force) {
+      return renderError(2, [
+        `拒绝导入 ${ticketsPath}:TICKETS 只读渲染区已被修改(self 不符)—— 覆盖会静默丢掉你的人改。`,
+        "语义改动回 discuss/plan 改 PLAN 再重渲染 TICKETS;确认要丢弃人改时加 --force。",
+      ]);
+    }
+    warnings.push(`--force 覆盖了 TICKETS 只读渲染区被人改的 ${ticketsPath}(原 self 不符)`);
+  }
+
   // D-12:未知 REQ 判红,不自动补
+  // 存在性口径同 checkSpec:用全文(reqIdsWholeText);baseline 行不代表需求不存在(G-40-2 同族)。
   const reqText = readOrNull(join(pl, "REQUIREMENTS.md"));
   if (reqText != null) {
-    const known = new Set(reqIdsFromText(reqText));
+    const known = new Set(reqIdsWholeText(reqText));
     const unknown = [...new Set(reqIdsWholeText(ticketsText))].filter((id) => !known.has(id));
     if (unknown.length) {
       return renderError(1, [`TICKETS 引用未知 REQ:${unknown.join(",")} —— 先在 REQUIREMENTS.md 落 REQ(或回 discuss),不自动补`]);
@@ -647,7 +668,6 @@ export function importTickets({ root = process.cwd(), phase, dryRun = false } = 
     notes.push("REQUIREMENTS.md 缺失:跳过 REQ 存在性检查");
   }
 
-  const blocks = parseTicketsDoc(stripHeader(ticketsText));
   const rendered = blocks.map((b) => b.id).sort(compareTicketIds);
   const planned = plans.map((p) => p.id).sort(compareTicketIds);
   if (rendered.join(",") !== planned.join(",")) {
@@ -704,7 +724,7 @@ function usage() {
     "  spec render --what spec    --phase <NN> --slug <S> [--force]   只消费 CONTEXT",
     "  spec render --what tickets --phase <NN> [--force]              只消费 PLAN 集合(不需 slug)",
     "  spec check  --phase <NN> [--self-only]                        校验双哈希/节/US/票集合",
-    "  spec import --phase <NN> [--dry-run]                          阻塞边回写 PLAN + 全 phase 重推 wave",
+    "  spec import --phase <NN> [--dry-run] [--force]                  阻塞边回写 PLAN + 全 phase 重推 wave",
     "  spec --list [--phase <NN>]                                    列出 SPEC 节与 TICKETS 票号",
     "  spec --ticket <NN-MM>                                         打印单票只读面",
     "",
@@ -790,7 +810,7 @@ export async function main(argv = []) {
     return ok ? 0 : 1;
   }
   if (sub === "import") {
-    const res = importTickets({ root, phase, dryRun: has("--dry-run") });
+    const res = importTickets({ root, phase, dryRun: has("--dry-run"), force: has("--force") });
     printResult(res);
     return res.code;
   }

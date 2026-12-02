@@ -23,7 +23,7 @@ import { checkPlanQuality, SIZE_EXEMPT } from "./plan-review-gate.mjs";
 import { parseFrontmatterRaw } from "./ssot.mjs";
 import { resolveTier } from "./state-derive.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync, readdirSync, appendFileSync, utimesSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -1263,6 +1263,41 @@ export function runSpecSyncCases({ eqN }) {
   rmSync(emptyDir, { recursive: true, force: true });
   eqN(probe.status === 0 && probe.stdout === marker && probe.stderr === "" && left.length === 0, true, "spec-11 import 无副作用(不执行 main、不产文件)");
 
+  // ---- G-40-3:import 写盘前必须有 render 同款 self 守卫 ----
+  // 以前 import 没有这道守卫:人改 TICKETS 只读区 → dry-run 不报 → import 静默覆盖 →
+  // 改动消失、无 warn → 此后 check 与 plan-check 全绿(人以为自己改的还在)。
+  rmSync(join(pl, "97-01-PLAN.md.bak-mmgsd"), { force: true });   // 清掉上一步留下的备份:
+  rmSync(join(pl, "97-02-PLAN.md.bak-mmgsd"), { force: true });   // 「零写盘」要看的是本次有没有新写
+  const editTicket = (text, id, fn) => {
+    let cur = null;
+    return text.split(/\r?\n/).map((l) => {
+      const h = l.match(/^##\s+(\S+)/);
+      if (h) cur = h[1];
+      return cur === id ? fn(l) : l;
+    }).join("\n");
+  };
+  const tBefore = readFileSync(ticketsPath, "utf8");
+  const p1Before = readFileSync(join(pl, "97-01-PLAN.md"), "utf8");
+  const p2Before = readFileSync(join(pl, "97-02-PLAN.md"), "utf8");
+  // 只动 97-02 那一票:只读区(完成判据)改一字 + 阻塞边改成真依赖(造出真有影响面的输入,
+  // 否则「无变化」分支会提前返回,测不到守卫)。
+  const tampered = editTicket(
+    editTicket(tBefore, "97-02", (l) => l.replace(/^- \*\*完成\*\*:.*$/, "- **完成**: 被人改过的完成判据")),
+    "97-02", (l) => l.replace(/^- \*\*阻塞边\*\*:.*$/, "- **阻塞边**: 97-01"));
+  writeFileSync(ticketsPath, tampered, "utf8");
+  const guard = importTickets({ root, phase: "97" });
+  const guardDry = importTickets({ root, phase: "97", dryRun: true });
+  const tAfter = readFileSync(ticketsPath, "utf8");
+  const plansSame = readFileSync(join(pl, "97-01-PLAN.md"), "utf8") === p1Before
+    && readFileSync(join(pl, "97-02-PLAN.md"), "utf8") === p2Before;
+  const noBak = !existsSync(join(pl, "97-01-PLAN.md.bak-mmgsd")) && !existsSync(join(pl, "97-02-PLAN.md.bak-mmgsd"));
+  const guardMsg = (guard.notes ?? []).join(" ");
+  const forcedImp = importTickets({ root, phase: "97", force: true });
+  const forcedWarn = (forcedImp.warnings ?? []).some((w) => w.includes("--force"));
+  eqN([guard.code, guardDry.code, tAfter === tampered, plansSame, noBak, guardMsg.includes("拒绝"), forcedImp.code === 0, forcedWarn].join(","),
+    "2,2,true,true,true,true,true,true",
+    "spec-12 import 遇 TICKETS 只读区被人改 → 拒写(dry-run 与真 import 都拒)、零写盘零丢失;--force 才覆盖并 warn");
+
   rmSync(root, { recursive: true, force: true });
 }
 
@@ -1359,6 +1394,18 @@ export function runSpecGateCases(st) {
   const reserveEmpty = sectionBody(specOrig, "Testing Decisions（接缝）") === "" && sectionBody(specOrig, "Further Notes") === "";
   eqN([reserveEmpty, gates(full, "L3").problems.length].join(","), "true,0", "spg-15 保留区为空 → 零问题(只读区空才红)");
 
+  // G-40-2:REQ 落 baseline 行后,`spec check` 与机器门必须同口径。
+  // 存在性 = 该 REQ 在 REQUIREMENTS.md 里出现过;baseline 是**核销口径**(已交付),不是「不存在」。
+  // 以前 checkSpec 用 reqIdsFromText(baseline 过滤)判存在 → REQ-83/84/85 一落 baseline 就假红「未知 REQ」。
+  const reqFile93 = join(full, ".planning", "REQUIREMENTS.md");
+  const reqOrig93 = readFileSync(reqFile93, "utf8");
+  writeFileSync(reqFile93, "- REQ-51(baseline,1.0): 人读需求\n", "utf8");
+  const baseChk = checkSpec({ root: full, phase: "93" });
+  const baseGates = gates(full, "L3");
+  eqN([baseChk.reqs.ok, baseChk.reqs.unknown.length, has(baseGates.problems, "REQ-51")].join(","), "true,0,false",
+    "spg-16 REQ 落 baseline 行 → spec check 与机器门同口径(不假红「未知 REQ」)");
+  writeFileSync(reqFile93, reqOrig93, "utf8");
+
   // ---- 进程级 E2E:真跑检查器,断接线错误(单元全绿但线没接上也看不见) ----
   const mkProj = (files) => {
     const d = mkdtempSync(join(tmpdir(), "mm-gsd-spec-e2e-"));
@@ -1419,6 +1466,40 @@ export function runSpecGateCases(st) {
     dirs.push(d);
     const rd = runChecker(d, ["--plan", ".planning/40-01-PLAN.md"]);
     eqN([rd.code, rd.out.includes("[spec]")].join(","), "0,false", "spg-e2e-d --plan 不触发 spec 门(不因缺 SPEC 判红)");
+
+    // E2E-E(G-40-1):「源已变 = 黄」在 --plan-check 挂载点上崩过(TypeError:w is not a function),
+    // 且崩在汇总输出之前 → 整份报告只剩 stack trace。断言:不崩、exit 0、报告完整(含黄条与 plan-ready 结论)。
+    const CTX40 = [
+      "---", 'phase: "40"', "---", "",
+      "<domain>", "夹具领域:人读 SPEC 与 TICKETS 的门。", "</domain>", "",
+      "<decisions>", "### [D-01] reversible — 甲决策", "</decisions>", "",
+      "<specifics>", "- 夹具", "</specifics>", "",
+      "<deferred>", "- 不做外部同步", "</deferred>", "",
+      "<mining>", "### REQ-51 人读 SPEC",
+      "- **真实需求**: 人读需求", "- **谁消费**: 团队", "- **什么时候会废**: 无人读时", "- **做完长什么样**: 七节齐全",
+      "- **来源**: 用户原话「夹具」", "</mining>", "",
+    ].join("\n");
+    const plan40cover = `---\nphase: "40"\nplan: "01"\ngoal: 夹具计划:验证 spec 契约门\nrollback: 删掉夹具即可\nfiles_modified:\n  - a.mjs\ndepends_on: []\ncwd: .\nwave: 1\n---\n\n# 40-01 PLAN\n\n### T1 改常量\n\n- **files**: a.mjs\n- **read_first**: a.mjs\n- **covers**: D-01, REQ-51\n- **action**: 修改 a.mjs 常量并跑测试(D-01 夹具决策)。\n- **verify**: node a.mjs\n- **fails_when**: 测试退出码非 0\n- **done**: 测试输出 ok\n`;
+    const ee = mkProj({
+      "STATE.md": "---\nstatus: planning\nactive_phase: \"40\"\ntier: L3\nspec_contract: \"40\"\n---\n",
+      "40-CONTEXT.md": CTX40,
+      "REQUIREMENTS.md": "- REQ-51: 人读需求\n",
+      "40-01-PLAN.md": plan40cover,
+      "40-01-PLAN-CHECK.md": PC40,
+    });
+    dirs.push(ee);
+    renderSpec({ root: ee, phase: "40", slug: "fixture" });
+    renderTickets({ root: ee, phase: "40" });
+    // 改 CONTEXT 一处 = 源工件变了(SRC 指纹 stale → 门⑤ 黄)。mtime 压回 PLAN 之前:
+    // 本用例只测「黄路径」,不让漂移门(工件早于 CONTEXT)这条无关红线把它盖住。
+    const ctxE = join(ee, ".planning", "40-CONTEXT.md");
+    appendFileSync(ctxE, "\n<!-- 夹具追加:源工件改了 -->\n");
+    const oldE = new Date(Date.now() - 200000);
+    utimesSync(ctxE, oldE, oldE);
+    const re = runChecker(ee, ["--plan-check", ".planning/40-01-PLAN.md"]);
+    eqN([re.code, re.out.includes("源工件改了"), re.out.includes("=== mm-gsd 计划门禁"), re.out.includes("可以开工"), !(re.err ?? "").includes("TypeError")].join(","),
+      "0,true,true,true,true",
+      "spg-e2e-e --plan-check 走「源已变(黄)」路径:不崩、exit 0、报告完整(含「源工件改了」与 plan-ready 结论)");
 
     // --json:机读输出保持可解析,spec 结果并入 errors 数组(infos 不进 --json)。
     const j = mkProj({

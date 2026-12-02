@@ -563,7 +563,9 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
       const specTier = resolveTier(stateFmForPlan, allFms);
       const res = checkSpecGates({ root, phase: ph, tier: specTier, planningDir: P("."), declared: specDeclared });
       for (const p of res.problems) e(p, `spec 契约门:phase ${ph} 的 SPEC/TICKETS 与工件对不上 —— 按提示重渲染,或回 discuss 改源工件`);
-      for (const w of res.warnings) w(w, "源工件改了但人读件没重渲染 —— 重跑 mm-gsd spec render");
+      // 循环变量不能叫 w:那会遮蔽 :156 的告警函数 w,调用变成「字符串当函数」→ TypeError,
+      // 且崩在 :572 的汇总输出之前 → 整份 --plan-check 报告丢失(G-40-1)。
+      for (const msg of res.warnings) w(msg, "源工件改了但人读件没重渲染 —— 重跑 mm-gsd spec render");
       if (!process.argv.includes("--json") && !process.argv.includes("--quiet"))
         for (const i of res.infos) out(`  · [spec] ${i}`);
     }
