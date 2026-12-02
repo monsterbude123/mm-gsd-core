@@ -91,7 +91,7 @@ function die(message, fix) {
 // ---- 极简 frontmatter 解析(不引 YAML 依赖);剥行尾 # 注释,否则模板照抄即报错 ----
 // REQ-67:实现唯一化 —— 逻辑住 references/ssot.mjs(contractFrontmatter);
 // REQ-68:STATE/PLAN 走 format-aware 读(镜像新鲜用 JSON,陈旧回落 Markdown)。
-const { contractFrontmatter, parsePlanFrontmatter, findPlanningArtifact } = await import("../references/ssot.mjs");
+const { contractFrontmatter, planFieldsFromText, findPlanningArtifact } = await import("../references/ssot.mjs");
 function frontmatter(path) {
   return contractFrontmatter(join(root, ".planning"), path);
 }
@@ -113,51 +113,12 @@ const ALWAYS_TRUE = /\|\|\s*true\b|2>\/dev\/null\s*\|\|\s*echo/i;
 
 const unquote = (s) => String(s ?? "").replace(/^["']|["']$/g, "").trim();
 
-/** 从 PLAN 全文抽 files_modified(三种写法)/ REQ-* / D-NN;cwd/batch_verify/red_windows 供 #16/#17/#18 的门禁用 */
+/** 从 PLAN 全文抽 files_modified(三种写法)/ REQ-* / D-NN;cwd/batch_verify/red_windows 供 #16/#17/#18 的门禁用。
+ * 解析唯一实现已提到 references/ssot.mjs 的 planFieldsFromText(T1 提升):本处是薄委托,
+ * 签名与返回逐字不变(depends_on 由 ssot 侧多返回,spec-sync 用,主脚本消费方零变化)。 */
 function parsePlanFile(txt) {
-  const files = new Set(), reqs = new Set(), decisions = new Set();
-  const redWindows = [];
-  let cwd = "", batchVerify = "", inBlock = false, inRed = false, inBv = false;
-  for (const raw of txt.split(/\r?\n/)) {
-    const line = raw.replace(/\s+#.*$/, "");
-    const kv = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
-    if (kv) {
-      const k = kv[1].toLowerCase();
-      if (k === "cwd") cwd = unquote(kv[2]);
-      else if (k === "batch_verify") { const v = kv[2].trim(); if (v && !/^[|>][+-]?$/.test(v)) batchVerify = v; }
-      inBlock = k === "files_modified";
-      inRed = k === "red_windows";
-      inBv = k === "batch_verify";
-      if (inBlock) {
-        for (const f of unquote(kv[2].replace(/^\[/, "").replace(/\]$/, "")).split(/[,\s]+/)) {
-          if (f && f !== "-" && f.toLowerCase() !== "none") files.add(f);
-        }
-      }
-      continue;
-    }
-    if (inBlock) {                                  // YAML 列表续行
-      const li = line.match(/^\s+-\s+(.+?)\s*$/);
-      if (li) { const f = unquote(li[1]); if (f) files.add(f); }
-      else if (line.trim()) inBlock = false;         // 遇到新内容行 → 块结束
-      continue;
-    }
-    if (inRed) {                                    // 红窗清单续行(phase 14 D-02)
-      const li = line.match(/^\s+-\s+(.+?)\s*$/);
-      if (li) redWindows.push(li[1]);
-      else if (line.trim()) inRed = false;
-      continue;
-    }
-    if (inBv) {                                     // batch_verify 多行续行(phase 15 D-01):空行跳过,缩进行逐条收
-      if (!line.trim()) continue;
-      if (/^\s/.test(line)) batchVerify = batchVerify ? batchVerify + "\n" + line.trim() : line.trim();
-      else inBv = false;
-    }
-  }
-  for (const m of txt.matchAll(/\bREQ-[A-Za-z0-9._-]+/g)) reqs.add(m[0]);
-  for (const m of txt.matchAll(/\bD-\d+\b/g)) decisions.add(m[0]);
-  // wiring 共享接线点声明(G-36-1):解析住 ssot 的 parsePlanFrontmatter(REQ-67 单一实现),这里只透传
-  const wiring = parsePlanFrontmatter(txt)?.wiring ?? [];
-  return { files: [...files], reqs: [...reqs], decisions: [...decisions], cwd, batchVerify, redWindows, wiring };
+  const { files, reqs, decisions, cwd, batchVerify, redWindows, wiring } = planFieldsFromText(txt);
+  return { files, reqs, decisions, cwd, batchVerify, redWindows, wiring };
 }
 
 /** 列出 .planning 下的 PLAN 文件(双布局) */

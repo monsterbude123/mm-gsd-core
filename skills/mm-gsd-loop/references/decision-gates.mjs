@@ -33,6 +33,26 @@ function decisionAt(line) {
 }
 
 /**
+ * CONTEXT 全文 → 决策清单 [{ id, reversibility, title }](人读 SPEC 的决策摘要渲染底座)。
+ * 组合本文件既有的 decisionAt / REVERSIBILITY,不复制正则;与 checkReversibility 同一把尺子,
+ * 区别只是它给使用者取值而不判红。reversibility 缺失记 null(判定仍归 checkReversibility)。
+ */
+export function parseContextDecisions(ctxText) {
+  const out = [];
+  for (const line of String(ctxText ?? "").split(/\r?\n/)) {
+    const h = decisionAt(line);
+    if (!h) continue;
+    const rev = h.tail.match(REVERSIBILITY);
+    const reversibility = rev ? rev[1].toLowerCase() : null;
+    const title = rev
+      ? h.tail.slice(rev.index + rev[0].length).replace(/^[\s*:：—–-]+/, "").trim()
+      : h.tail.trim();
+    out.push({ id: h.id, reversibility, title });
+  }
+  return out;
+}
+
+/**
  * 列出给定目录里全部 <NN>-CONTEXT.md。名字必须带 phase 前缀,裸 CONTEXT.md 检查器认不出。
  *
  * 必须返回**全部**而不是第一个:早期版本用 `.find()`,于是字母序靠后的 phase 的 CONTEXT

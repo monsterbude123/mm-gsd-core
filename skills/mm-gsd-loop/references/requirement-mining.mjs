@@ -149,6 +149,25 @@ function collectFields(lines) {
   return byLabel;
 }
 
+/**
+ * CONTEXT 全文 → <mining> 节里每个 ### REQ-N 块的五行取值(人读 SPEC 的 Solution/US 渲染底座)。
+ * 组合既有 local 解析(parseMiningSections / extractBlocks / collectFields),正则不复制;
+ * 重复块原样保留(判重归 checkRequirementMining,渲染侧不静默丢数据)。
+ * 返回 [{ id, 真实需求, 谁消费, 什么时候会废, 做完长什么样, 来源 }]。
+ */
+export function parseMiningRequirements(ctxText) {
+  const out = [];
+  for (const block of extractBlocks(parseMiningSections(ctxText).sections)) {
+    const fields = collectFields(block.lines);
+    const pick = (label) => (fields.get(label) ?? []).filter(Boolean).pop() ?? "";
+    const row = { id: block.id };
+    for (const q of QUESTIONS) row[q] = pick(q);
+    row["来源"] = pick("来源");
+    out.push(row);
+  }
+  return out;
+}
+
 /** 校验来源行值:非空、非占位、命中三前缀(全角冒号同权)、文档:/既有决策: 后不得空壳 */
 function validateSource(id, sval, problems) {
   if (!sval) {

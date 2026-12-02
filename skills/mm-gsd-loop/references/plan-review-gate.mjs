@@ -22,7 +22,7 @@ const GENERIC = new Set([
 // a path token inside the text (with an optional :line or :a-b suffix)
 const PATH_TOKEN = /[\w./-]+\.(?:mjs|md|json|html|ya?ml|css|txt)(?::\d+(?:-\d+)?)?/g;
 
-export function parsePlan(text) {
+export function parsePlan(text, { headingLevel = 2 } = {}) {
   const lines = text.split(/\r?\n/);
   const tasks = [];
   let cur = null;
@@ -31,8 +31,13 @@ export function parsePlan(text) {
   // the next lines with no indentation. Taking only the label line would read the verify as
   // one word and miss every file it imports (26-07's verify imports its deliverable on line 2).
   const MULTILINE = new Set(["verify", "action"]);
+  // headingLevel 是**选项**不是默认放宽(round3 B1):默认 2 的匹配式逐字保持 —— 既有
+  // `### T1` 夹具不得首次进入 14 族判据;显式传 4 才认 `#{2,4}` + `T3b` 后缀(对齐
+  // templates/plan.md 的 `### T1` 与检查器口径)。spec-sync 走 4,质量门继续走 2。
   for (const line of lines) {
-    const head = line.match(/^##\s+(T\d+)\b(.*)$/);
+    const head = headingLevel >= 4
+      ? line.match(/^#{2,4}\s+(T\d+[A-Za-z]*)\b(.*)$/)
+      : line.match(/^##\s+(T\d+)\b(.*)$/);
     if (head) {
       cur = { id: head[1], title: head[2].trim(), labels: {}, raw: [], order: tasks.length + 1 };
       tasks.push(cur);

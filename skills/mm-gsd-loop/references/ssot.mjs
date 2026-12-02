@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { parseReqLedger } from "./req-ledger.mjs";
 import { parseAccounting } from "./artifact-ledger.mjs";
+// PLAN 的 depends_on 解析唯一实现住 worktree-view(内联 + 列表形),这里复用不另写(R-83/84/85 底座)
+import { depsFromPlanText } from "./worktree-view.mjs";
 
 /** ssot.json 的 schema 版本 —— 不匹配时回落 Markdown(旧路径永远可用) */
 export const SSOT_SCHEMA = 1;
@@ -196,6 +198,63 @@ export function planWiringFromText(text) {
 }
 
 /**
+ * PLAN 全文 → 结构化字段(files / REQ / D-NN / cwd / batch_verify / red_windows / wiring / depends_on)。
+ * 原本长在 gsd-state-check.mjs 的 parsePlanFile 里(T1 提升):主脚本保留同名薄委托(签名与返回
+ * 逐字不变),spec-sync 直接 import 本函数取 depends_on;依赖解析复用
+ * worktree-view.depsFromPlanText(内联与列表形同一实现,R-24 的根因不再各写一份)。
+ */
+export function planFieldsFromText(planText) {
+  const txt = String(planText ?? "");
+  const files = new Set(), reqs = new Set(), decisions = new Set();
+  const redWindows = [];
+  let cwd = "", batchVerify = "", inBlock = false, inRed = false, inBv = false;
+  for (const raw of txt.split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, "");
+    const kv = line.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
+    if (kv) {
+      const k = kv[1].toLowerCase();
+      if (k === "cwd") cwd = unquoteFrontmatterValue(kv[2]).trim();
+      else if (k === "batch_verify") { const v = kv[2].trim(); if (v && !/^[|>][+-]?$/.test(v)) batchVerify = v; }
+      inBlock = k === "files_modified";
+      inRed = k === "red_windows";
+      inBv = k === "batch_verify";
+      if (inBlock) {
+        for (const f of unquoteFrontmatterValue(kv[2].replace(/^\[/, "").replace(/\]$/, "")).split(/[,\s]+/)) {
+          if (f && f !== "-" && f.toLowerCase() !== "none") files.add(f);
+        }
+      }
+      continue;
+    }
+    if (inBlock) {                                  // YAML 列表续行
+      const li = line.match(/^\s+-\s+(.+?)\s*$/);
+      if (li) { const f = unquoteFrontmatterValue(li[1]).trim(); if (f) files.add(f); }
+      else if (line.trim()) inBlock = false;         // 遇到新内容行 → 块结束
+      continue;
+    }
+    if (inRed) {                                    // 红窗清单续行(phase 14 D-02)
+      const li = line.match(/^\s+-\s+(.+?)\s*$/);
+      if (li) redWindows.push(li[1]);
+      else if (line.trim()) inRed = false;
+      continue;
+    }
+    if (inBv) {                                     // batch_verify 多行续行(phase 15 D-01):空行跳过,缩进行逐条收
+      if (!line.trim()) continue;
+      if (/^\s/.test(line)) batchVerify = batchVerify ? batchVerify + "\n" + line.trim() : line.trim();
+      else inBv = false;
+    }
+  }
+  for (const m of txt.matchAll(/\bREQ-[A-Za-z0-9._-]+/g)) reqs.add(m[0]);
+  for (const m of txt.matchAll(/\bD-\d+\b/g)) decisions.add(m[0]);
+  // wiring 共享接线点声明(G-36-1):解析住本文件的 parsePlanFrontmatter(REQ-67 单一实现),这里只透传
+  const wiring = parsePlanFrontmatter(txt)?.wiring ?? [];
+  return {
+    files: [...files], reqs: [...reqs], decisions: [...decisions],
+    cwd, batchVerify, redWindows, wiring,
+    depends_on: depsFromPlanText(txt),
+  };
+}
+
+/**
  * 附加校验入口(供 scripts/ssot-check.mjs 调用):对 .planning 树跑全部契约解析,
  * 返回结构化报告 —— 每份契约的解析结果与问题清单。非法结构由调用方决定退出码。
  */export function ssotReport(planningDir) {  const report = { planningDir, contracts: [], problems: [] };
@@ -299,18 +358,23 @@ export function buildMirror(planningDir) {
 // ---- 写入原语(phase 34 REQ-69 收拢):此前原子写内联在 ssot-migrate.mjs —— 写入通道分散
 // 就是双口风险(读侧 phase 32 已收拢,写侧补齐)。所有 ssot.json 落盘一律走 writeContracts。
 
-/** 原子写 JSON:先写同目录临时文件再 renameSync(同目录 ⇒ 同卷 ⇒ rename 原子,不留半截状态)。
- * 失败时清理临时文件后**原样抛出** —— 错误处理归调用方(它知道该对用户说什么)。 */
-export function atomicWriteJson(targetPath, data) {
-  const text = JSON.stringify(data, null, 2) + "\n";
+/** 原子写文本:先写同目录临时文件再 renameSync(同目录 ⇒ 同卷 ⇒ rename 原子,不留半截状态)。
+ * 失败时清理临时文件后**原样抛出** —— 错误处理归调用方(它知道该对用户说什么)。
+ * Markdown / SPEC / TICKETS / PLAN 回写都走它;JSON 走下面的 atomicWriteJson(薄封装)。 */
+export function atomicWriteText(targetPath, text) {
   const tmp = targetPath + ".tmp";
   try {
-    writeFileSync(tmp, text, "utf8");
+    writeFileSync(tmp, String(text ?? ""), "utf8");
     renameSync(tmp, targetPath);
   } catch (e) {
     try { rmSync(tmp, { force: true }); } catch { /* 临时文件清理失败不掩盖主错误 */ }
     throw e;
   }
+}
+
+/** 原子写 JSON:序列化后委托 atomicWriteText(renameSync 全文件只剩一处)。 */
+export function atomicWriteJson(targetPath, data) {
+  atomicWriteText(targetPath, JSON.stringify(data, null, 2) + "\n");
 }
 
 /** ssot.json 的唯一写入入口:从 Markdown 派生(buildMirror,与读侧同一派生路径)并原子落盘。 */
