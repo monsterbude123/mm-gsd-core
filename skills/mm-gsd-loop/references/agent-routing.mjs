@@ -76,7 +76,7 @@ export const HOSTS = {
   codex:  { dir: ".codex",    skills: ".codex/skills",   hook: null,     config: ".codex/config.toml",    hookDir: null,         agents: null,           dist: "hooks 由插件(claude-codex-hooks.json)托管,直装会与插件冲突 → 跳过" },
   trae:   { dir: ".trae",     skills: ".trae/skills",    hook: null,     config: null,                   hookDir: null,         agents: null,           dist: "未验证 hooks 机制 → 只装技能" },
   cursor: { dir: ".cursor",   skills: ".cursor/skills",  hook: null,     config: null,                   hookDir: null,         agents: null,           dist: "未验证 hooks 机制 → 只装技能" },
-  minimax:{ dir: ".minimax",  skills: null,              hook: null,     config: ".minimax/config.yaml", hookDir: null,         agents: null,           dist: "未发现 skills 目录约定 → 跳过" },
+  minimax:{ dir: ".minimax",  skills: null,              hook: "minimax", config: ".minimax/hooks.json", hookDir: null,         agents: null,           dist: "无 skills 目录约定 → 只装 hooks(用户级 %USERPROFILE%\\.minimax\\hooks.json 实测接线;matcher 用原生小写名)" },
 };
 
 /**

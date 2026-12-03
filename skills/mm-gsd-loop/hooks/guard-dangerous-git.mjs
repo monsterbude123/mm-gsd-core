@@ -5,9 +5,9 @@
 // 这些命令根本不该被执行(git clean -f 会删掉别的 worktree 的文件、reset --hard 丢工作),
 // 而不是"提交了错的工件"。危险发生在执行瞬间,必须在命令跑之前拦。
 //
-// 安装(用户级,影响本机所有项目;先看 loop/SKILL.md「宿主 hook」一节的选择题):
-//   把本文件放到 ~/.zcode/hooks/guard-dangerous-git.mjs,然后合并进
-//   ~/.zcode/cli/config.json 的 hooks.events.PreToolUse(matcher "Bash"),并确保 hooks.enabled: true。
+// 安装:由 mm-gsd-install.mjs 分发到 ~/.agents/hooks/ 并接线各宿主
+// hooks.events/settings 的 PreToolUse(matcher 按工具名枚举,清单住 hooks/hook-coverage.mjs)——
+// 别手工拷贝(副本不会随上游刷新,I-033);跑一次 mm-gsd install 即可。
 //
 // 契约:stdin 收事件 JSON(读 tool_input.command);exit 0 放行,exit 2 阻断
 // (stdout 给 decision JSON,stderr 给人类可读理由)。

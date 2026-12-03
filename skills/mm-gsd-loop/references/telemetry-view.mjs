@@ -111,9 +111,15 @@ export function renderFrictionOverview(metrics) {
 
 // ---- 34-02(REQ-70/71):执行效率与重复读 —— 纯数据聚合 + 文本呈现,终端 --stats 与看板同源 ----
 // 宿主差异实测(34-02):ZCode 的子代理工具叫 Agent(mm-gsd-tools.jsonl 385 行 Agent / 0 行 Task),
-// Claude Code 叫 Task —— 判子代理行两个名字都认。
+// Claude Code 叫 Task;MiniMax Code 叫 task(I-034)。清单单源住 hooks/hook-coverage.mjs(I-031),
+// 消费侧一律小写归一 —— 换宿主只换大小写,不改统计口径。
 
-const SUBAGENT_TOOLS = ["Task", "Agent"];
+import { SUBAGENT_TOOLS } from "../hooks/hook-coverage.mjs";
+
+const isSubagentTool = (tool) => {
+  const t = String(tool ?? "").toLowerCase();
+  return SUBAGENT_TOOLS.some((s) => s.toLowerCase() === t);
+};
 const THRASH_MIN_READS = 3;          // 同路径 Read≥3 次才算 thrash(REQ-70 口径)
 const THRASH_TOP = 5;                // 呈现时只列最热的 5 处,总数另行报出
 const SESSION_GAP_MS = 30 * 60 * 1000;
@@ -150,14 +156,14 @@ export function computeEfficiency(rows, root = null) {
   const want = root ? normalizePath(root) : null;
   const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === "object"
     && (!want || normalizePath(r.cwd) === want));
-  const agents = list.filter((r) => SUBAGENT_TOOLS.includes(String(r.tool ?? "")));
+  const agents = list.filter((r) => isSubagentTool(r.tool));
   const srcSeen = agents.filter((r) => r.resume_src).length;
   const resumed = agents.filter((r) => r.is_resume === true).length;
   const reuseRate = srcSeen > 0 && agents.length > 0 ? Math.round((resumed / agents.length) * 100) : null;
   const thrash = [];
   const readsByCwd = new Map();
   for (const r of list) {
-    if (r.tool !== "Read" || !r.target_path) continue;
+    if (String(r.tool ?? "").toLowerCase() !== "read" || !r.target_path) continue;
     const t = Date.parse(r.ts);
     if (Number.isNaN(t)) continue;
     const k = String(r.cwd ?? "(未知项目)");

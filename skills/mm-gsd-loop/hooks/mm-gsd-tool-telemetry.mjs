@@ -5,9 +5,14 @@
 // **任何输入形状、任何异常都 exit 0**,stdout/stderr 永不出声 —— 记录器绝不影响
 // 主代理与子代理的上下文(REQ-18 零污染;与守卫 fail-closed 方向相反,20-CONTEXT D-01)。
 //
-// 行 = {ts, cwd, tool, brief},brief 截 140;tool=Task **另加独立字段** subagent_type 与
-// prompt_head(截 80)—— 组装顺序唯一(20-预审 F10):先组 brief,Task 行再加独立键,
-// 不折进 brief,否则角色与 prompt 头会丢。tool=Bash 时 brief 取命令头(grep/rg 计数落点)。
+// 行 = {ts, cwd, tool, brief},brief 截 140;子代理行**另加独立字段** subagent_type 与
+// prompt_head(截 80)—— 组装顺序唯一(20-预审 F10):先组 brief,子代理行再加独立键,
+// 不折进 brief,否则角色与 prompt 头会丢。bash 时 brief 取命令头(grep/rg 计数落点)。
+//
+// 宿主中立(I-034/#40):工具名比较一律小写归一(原生名各家不同 —— Claude/ZCode 是
+// Bash/Task,MiniMax Code 是 bash/task,matcher 又大小写敏感),参数键带宿主回退
+// (subagent_type ?? agent_name、skill ?? name);tool 字段写**规范形**(Bash/Task/…,
+// 由清单 claude 形态反查),聚合层与历史行口径一行不用改。
 //
 // 34-02(REQ-70)起另记:bg(run_in_background 布尔)、target_path(归一化小写正斜杠路径,
 // context-thrash 分组落点);子代理行(Task **或** Agent —— ZCode 的子代理工具叫 Agent,
@@ -24,6 +29,13 @@ import { appendFileSync, statSync, renameSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 
+// 清单单源(I-031/#43):子代理工具名住 hooks/hook-coverage.mjs,部署副本与本脚本同目录
+// (安装器分发 lib 角色),仓库/安装两种布局同形。清单缺失 → 降级内置小写判据 ——
+// 观测者宁可判据粗一点也绝不崩(与本脚本「任何异常 exit 0」同向)。
+let COV = null;
+try { COV = await import("./hook-coverage.mjs"); } catch {}
+const SUBAGENT_TOOLS = COV?.SUBAGENT_TOOLS ?? ["Task", "Agent"];
+
 let raw = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => (raw += c));
@@ -31,21 +43,24 @@ process.stdin.on("end", () => {
   try {
     if (process.env.GSD_TOOL_TELEMETRY === "0") process.exit(0);   // 全停:零写入
     const ev = JSON.parse(raw);
-    const tool = String(ev?.tool_name ?? "");
+    const rawTool = String(ev?.tool_name ?? "");
+    const tool = rawTool.toLowerCase();
     if (!tool) process.exit(0);            // 认不出工具就不记,别往日志里写垃圾行
     const ti = ev?.tool_input ?? {};
     const s = (v) => String(v ?? "");
-    // 字段组装顺序唯一(预审 F10):先组 brief(截 140),Task 行再另加独立键
-    const brief = (tool === "Bash"
-      ? s(ti.command)                                                  // 命令头(grep/rg 计数落点)
-      : s(ti.file_path ?? ti.pattern ?? ti.description ?? ti.skill)    // 其余工具取主要参数
+    // 规范形:小写原生名反查清单 claude 形态(记行口径与历史行一致);查不到(宿主私有工具名)原样记
+    const canon = COV?.HOST_MATCHERS?.claude?.find((x) => x.toLowerCase() === tool) ?? rawTool;
+    // 字段组装顺序唯一(预审 F10):先组 brief(截 140),子代理行再另加独立键
+    const brief = (tool === "bash"
+      ? s(ti.command)                                                                            // 命令头(grep/rg 计数落点)
+      : s(ti.file_path ?? ti.pattern ?? ti.description ?? ti.skill ?? ti.name)                   // 其余工具取主要参数(宿主回退键)
     ).trim().slice(0, 140);
-    const row = { ts: new Date().toISOString(), cwd: s(ev.cwd), tool, brief };
+    const row = { ts: new Date().toISOString(), cwd: s(ev.cwd), tool: canon, brief };
     row.bg = ti.run_in_background === true;   // 后台并发标记(34-02)
     const tp = s(ti.file_path ?? ti.path ?? ti.notebook_path).replace(/\\/g, "/").trim().toLowerCase();
     if (tp) row.target_path = tp;             // 归一化目标路径,只在有路径键时写(context-thrash 分组)
-    if (tool === "Task" || tool === "Agent") {
-      row.subagent_type = s(ti.subagent_type);
+    if (SUBAGENT_TOOLS.some((x) => x.toLowerCase() === tool)) {
+      row.subagent_type = s(ti.subagent_type ?? ti.agent_name);   // MiniMax task 用 agent_name(I-034)
       row.prompt_head = s(ti.prompt).trim().slice(0, 80);   // 独立键,不折进 brief
       const src = ["resume", "continued", "renewed"].find((k) => ti[k] != null && ti[k] !== "");
       row.is_resume = Boolean(src);   // 来源键未观测到 → 恒 false,复用率由聚合层标不可得(34-F5)

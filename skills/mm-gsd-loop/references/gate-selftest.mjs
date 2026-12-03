@@ -10,6 +10,7 @@ import { runPlanGateCases } from "./selftest-plan-gates.mjs";
 import { runAntiFalseGreenCases } from "./selftest-antifalsegreen.mjs";
 import { runToolchainCases } from "./selftest-toolchain.mjs";
 import { runIntegrationCases } from "./selftest-integrations.mjs";
+import { runHookCoverageCases } from "./selftest-hook-coverage.mjs";
 import { mkAssert, runSpecSyncCases, runSpecGateCases } from "./selftest-suite.mjs";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -20,8 +21,8 @@ import { fileURLToPath } from "node:url";
 const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
 
 /** 跑一遍自测,返回失败条数 */
-// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言;ISSUE-009 +5 人工项中文标题孪生):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
-const SELFTEST_CASES_TOTAL = 621;
+// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言;ISSUE-009 +5 人工项中文标题孪生;I-031/032/033/034 +19 hook 覆盖单源断言):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
+const SELFTEST_CASES_TOTAL = 640;
 
 export function runSelfTest(splitDeps) {
   const { eq, eqN, eqArr, st } = mkAssert();
@@ -83,6 +84,9 @@ export function runSelfTest(splitDeps) {
   }
   { // phase 30 D-OV-2:本段搬入 runIntegrationCases(见 selftest-integrations.mjs);顺序保持,总数不变
     runIntegrationCases(t);
+  }
+  { // I-031/#43 + I-032/#42 + I-033/#41 + I-034/#40:hook 覆盖单源 + 部署刷新 E2E
+    runHookCoverageCases(t);
   }
   { // phase 40 40-02:人读 SPEC/TICKETS 三态孪生(+11)
     runSpecSyncCases({ eqN });

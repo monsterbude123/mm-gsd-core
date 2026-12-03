@@ -24,6 +24,7 @@ import { execSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { HOSTS, pointerCard, reviewerCard } from "../references/agent-routing.mjs";
+import { HOST_MATCHERS, HOOK_FILES } from "../hooks/hook-coverage.mjs";
 
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
@@ -47,8 +48,6 @@ const SKILLS = (() => {
   try { return readdirSync(SKILLSDIR).filter((d) => d.startsWith("mm-gsd-") && !d.endsWith(".bak-mmgsd")).sort(); }
   catch { return []; }
 })();
-const GUARD_SRC = join(MASTER, "mm-gsd-loop", "hooks", "guard-dangerous-git.mjs");
-const RM_GUARD_SRC = join(MASTER, "mm-gsd-loop", "hooks", "guard-dangerous-rm.mjs");
 const PRECOMMIT_SRC = join(MASTER, "mm-gsd-loop", "hooks", "pre-commit");
 
 // ---- 宿主适配表 ----
@@ -166,29 +165,40 @@ if (!HOOKS_ONLY && !AGENTS_ONLY) {
 // 同型事故不得在删除守卫上重演(37 预审 I1):两旧 hook 已装时跳过条件必须纳入新守卫,否则它永远装不上。
 if (!SKILLS_ONLY && !AGENTS_ONLY) {
   const hooksDir = H(".agents", "hooks");                              // 脚本放公共区,各宿主配置指向它(守卫先例,F8)
-  const guardDest = join(hooksDir, "guard-dangerous-git.mjs");
-  const rmDest = join(hooksDir, "guard-dangerous-rm.mjs");
-  const teleDest = join(hooksDir, "mm-gsd-tool-telemetry.mjs");
-  const TELEMETRY_SRC = join(MASTER, "mm-gsd-loop", "hooks", "mm-gsd-tool-telemetry.mjs");
-  const SRCS = [["守卫", GUARD_SRC, guardDest], ["删除守卫", RM_GUARD_SRC, rmDest], ["工具遥测", TELEMETRY_SRC, teleDest]];
+  // 分发清单单源(I-031):host-hook + lib 角色进公共区,pre-commit(project 角色)走动作 3。
+  // 新增 hook 脚本只改 hook-coverage.mjs,安装器与自测跟着走 —— 目录里多一个没人管的脚本会被双向覆盖断言判红。
+  const SRCS = HOOK_FILES.filter((e) => e.role === "host-hook" || e.role === "lib")
+    .map((e) => [e.file.replace(/\.mjs$/, ""), join(MASTER, "mm-gsd-loop", "hooks", e.file), join(hooksDir, e.file)]);
   if (!SRCS.some(([, src]) => existsSync(src))) {
     warns.push("未找到任何 hook 脚本(技能主仓不完整)——为避免装出指向不存在脚本的死配置,跳过所有 hooks 安装");
   } else {
     mkdirSync(hooksDir, { recursive: true });
     for (const [label, src, dst] of SRCS) {
       if (!existsSync(src)) { warns.push("未找到 " + label + "脚本,跳过它的分发与接线"); continue; }
-      if (existsSync(dst)) oks.push(label + "脚本已就位(" + dst + ")");
-      else { copyFileSync(src, dst); changes.push(label + "脚本已放置 " + dst); }
+      if (existsSync(dst)) {
+        // 刷新语义(I-033/#41):存在即跳过 ⇒ 上游修了 hook 脚本,使用方副本永远停在旧版
+        // (报修方实测:手动覆盖后聚合层仍为 0,「只修一半」到不了使用方)。按内容比对,
+        // 不一致就备份(只备份最初原件,与 writeJsonSafe 同规矩)后覆盖。
+        let same = false;
+        try { same = readFileSync(dst, "utf8") === readFileSync(src, "utf8"); } catch {}
+        if (same) { oks.push(label + "脚本已就位(" + dst + ")"); continue; }
+        const bak = dst + ".bak-mmgsd";
+        if (!existsSync(bak)) copyFileSync(dst, bak);
+        copyFileSync(src, dst);
+        changes.push(label + "脚本已刷新(源已更新 → 覆盖副本,旧版留 " + bak + ")");
+      } else { copyFileSync(src, dst); changes.push(label + "脚本已放置 " + dst); }
     }
-    // matcher 按工具名枚举(20 预审 F4):仓内先例只有具名 "Bash",无 "*" 证据,不猜
-    const TOOLS = ["Bash", "Grep", "Glob", "Read", "Task", "Write", "Edit", "Skill"];
     for (const [name, v] of targets) {
       if (!v.hook) { skips.push(name + " hooks:" + v.dist); continue; }
+      // matcher 按工具名枚举(20 预审 F4):清单单源在 hook-coverage.mjs 的 HOST_MATCHERS
+      // (claude/zcode 大写、minimax 原生小写 —— minimax 的 matcher 大小写敏感,写错静默不触发,I-034)
+      const tools = HOST_MATCHERS[v.hook] ?? [];
+      if (!tools.length) { skips.push(name + " hooks:HOST_MATCHERS 没有 " + v.hook + " 形态的 matcher 清单(先补 hook-coverage.mjs)"); continue; }
       const cfgPath = H(v.config);
       const cfg = cfgPath ? readJson(cfgPath) : null;
-      const eventsMap = v.hook === "claude"
-        ? (cfg?.hooks && typeof cfg.hooks === "object" && !Array.isArray(cfg.hooks) ? cfg.hooks : null)          // settings.json: hooks.PreToolUse
-        : (cfg?.hooks?.events ?? null);                                                                            // zcode: hooks.events.PreToolUse
+      const eventsMap = v.hook === "zcode"
+        ? (cfg?.hooks?.events ?? null)                                                                            // zcode: hooks.events.PreToolUse
+        : (cfg?.hooks && typeof cfg.hooks === "object" && !Array.isArray(cfg.hooks) ? cfg.hooks : null);          // claude settings.json / minimax hooks.json: hooks.PreToolUse
       const list = eventsMap?.PreToolUse;
       const has = (needle) => Array.isArray(list) && JSON.stringify(list).includes(needle);
       const guardIn = has("guard-dangerous-git"), rmIn = has("guard-dangerous-rm"), teleIn = has("mm-gsd-tool-telemetry");
@@ -199,13 +209,22 @@ if (!SKILLS_ONLY && !AGENTS_ONLY) {
 
       // 只补缺的:源在(上面已复制)才进清单,避免装出指向不存在脚本的死配置
       const addCmds = [];
-      if (!guardIn && existsSync(guardDest)) addCmds.push("node \"" + guardDest + "\"");
-      if (!rmIn && existsSync(rmDest)) addCmds.push("node \"" + rmDest + "\"");
-      if (!teleIn && existsSync(teleDest)) addCmds.push("node \"" + teleDest + "\"");
-      const hookOf = (cmd) => v.hook === "zcode" ? { type: "command", command: cmd, timeout: 10 } : { type: "command", command: cmd };
+      for (const [label, , dst] of SRCS) {
+        if (!existsSync(dst)) continue;
+        if (label === "guard-dangerous-git" && !guardIn) addCmds.push("node \"" + dst + "\"");
+        if (label === "guard-dangerous-rm" && !rmIn) addCmds.push("node \"" + dst + "\"");
+        if (label === "mm-gsd-tool-telemetry" && !teleIn) addCmds.push("node \"" + dst + "\"");
+      }
+      const hookOf = (cmd) => {
+        if (v.hook === "zcode") return { type: "command", command: cmd, timeout: 10 };
+        if (v.hook === "minimax") return { type: "command", name: "mm-gsd:" + (cmd.match(/([\w.-]+\.mjs)/)?.[1] ?? "hook"), command: cmd, commandWindows: cmd, timeout: 5 };
+        return { type: "command", command: cmd };
+      };
       const wire = (arr) => {
-        for (const t of TOOLS) {
-          let entry = arr.find((e) => e?.matcher === t && Array.isArray(e.hooks));
+        for (const t of tools) {
+          // 按 | 切分再比(I-034 实测样本):用户可能已把多个工具合并进一条 matcher
+          // ("grep|glob|read|…"),精确 === 会重复建条目(幂等性坑)
+          let entry = arr.find((e) => Array.isArray(e?.hooks) && String(e?.matcher ?? "").split("|").map((s) => s.trim()).includes(t));
           if (!entry) { entry = { matcher: t, hooks: [] }; arr.push(entry); }
           for (const c of addCmds) if (!entry.hooks.some((h) => String(h?.command ?? "") === c)) entry.hooks.push(hookOf(c));
         }
@@ -216,7 +235,7 @@ if (!SKILLS_ONLY && !AGENTS_ONLY) {
         cfg.hooks.PreToolUse = Array.isArray(cfg.hooks.PreToolUse) ? cfg.hooks.PreToolUse : [];
         wire(cfg.hooks.PreToolUse);
         writeJsonSafe(cfgPath, cfg);
-        changes.push(name + " hooks:已写入 " + v.config + " 的 PreToolUse(" + TOOLS.join("/") + ")");
+        changes.push(name + " hooks:已写入 " + v.config + " 的 PreToolUse(" + tools.join("/") + ")");
       } else if (v.hook === "zcode") {
         if (!cfgPath || !cfg) { warns.push(name + ":读不到/解析不了 " + v.config + ",跳过"); continue; }
         cfg.hooks = cfg.hooks ?? {};
@@ -226,6 +245,16 @@ if (!SKILLS_ONLY && !AGENTS_ONLY) {
         wire(cfg.hooks.events.PreToolUse);
         writeJsonSafe(cfgPath, cfg);
         changes.push(name + " hooks:已写入 " + v.config + " 的 hooks.events.PreToolUse(需 hooks.enabled=true)");
+      } else if (v.hook === "minimax") {
+        // MiniMax Code(I-034/#40):matcher 大小写敏感且用原生小写名,写 "Bash" 静默不触发;
+        // 格式与本机真实样本对齐({enabled, hooks.PreToolUse[{matcher, hooks[{type,name,command,commandWindows,timeout}]}]})
+        if (!cfgPath || !cfg) { warns.push(name + ":读不到/解析不了 " + v.config + ",跳过(手动加 hooks 段)"); continue; }
+        cfg.enabled = true;
+        cfg.hooks = cfg.hooks ?? {};
+        cfg.hooks.PreToolUse = Array.isArray(cfg.hooks.PreToolUse) ? cfg.hooks.PreToolUse : [];
+        wire(cfg.hooks.PreToolUse);
+        writeJsonSafe(cfgPath, cfg);
+        changes.push(name + " hooks:已写入 " + v.config + " 的 PreToolUse(小写 matcher:" + tools.join("/") + ")");
       }
     }
   }

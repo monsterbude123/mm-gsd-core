@@ -9,11 +9,20 @@
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { SUBAGENT_TOOLS } from "../hooks/hook-coverage.mjs";
 import {
   renderFrictionOverview,
   computeEfficiency, renderEfficiencyOverview,
   summarizeRunsWindow, renderRunsEfficiency,
 } from "./telemetry-view.mjs";
+
+// 子代理工具名单源(I-031/#43):原来三处各写一份且已漂移 —— 认 Task+Agent 的记录侧、
+// 只认 Task 的统计侧,562 条派发行统计恒 0。现在只认 hook-coverage.mjs 那一份,
+// 且比较一律小写归一(宿主差异只在大小写:I-034 MiniMax 是 task,不是 Task)。
+const isSubagentRow = (r) => {
+  const tool = String(r?.tool ?? "").toLowerCase();
+  return SUBAGENT_TOOLS.some((s) => s.toLowerCase() === tool);
+};
 
 /** 读遥测文件;读不到返回空数组 */
 export function readRows(path) {
@@ -83,13 +92,16 @@ export function runStats({ path, scope, all, log = console.log }) {
  */
 const isPlanningToolOp = (r) => {
   if (!r || typeof r !== "object") return false;
-  if (!["Read", "Write", "Edit", "MultiEdit"].includes(String(r.tool ?? ""))) return false;
+  const tool = String(r.tool ?? "").toLowerCase();
+  if (!["read", "write", "edit", "multiedit"].includes(tool)) return false;
   const target = String(r.brief ?? r.path ?? r.file ?? "");
   return /\.planning(?:[\\/]|$)/.test(target);
 };
 
-const isGrepToolOp = (r) =>
-  r?.tool === "Grep" || (r?.tool === "Bash" && /\b(?:grep|rg)\b/.test(String(r?.brief ?? "")));
+const isGrepToolOp = (r) => {
+  const tool = String(r?.tool ?? "").toLowerCase();
+  return tool === "grep" || (tool === "bash" && /\b(?:grep|rg)\b/.test(String(r?.brief ?? "")));
+};
 
 /**
  * 计算过程摩擦指标（纯函数，空输入/零调用安全返回全 0）。
@@ -116,7 +128,7 @@ export function computeToolFriction(rows) {
   for (const r of list) {
     if (isPlanningToolOp(r)) planningOps++;
     if (isGrepToolOp(r)) grepCalls++;
-    if (r.tool === "Task") taskCalls++;
+    if (isSubagentRow(r)) taskCalls++;
     const k = String(r.cwd ?? "(未知项目)");
     if (!byCwd.has(k)) byCwd.set(k, []);
     byCwd.get(k).push(r);
@@ -126,7 +138,7 @@ export function computeToolFriction(rows) {
   for (const rs of byCwd.values()) {
     let streak = 0;
     for (const r of rs) {
-      if (r.tool === "Task") {
+      if (isSubagentRow(r)) {
         streak++;
         if (streak > maxConsecutiveTasks) maxConsecutiveTasks = streak;
         if (streak >= 2) consecutiveTaskDispatches++;
@@ -172,7 +184,7 @@ export function runToolStats({ path, log = console.log }) {
   ];
   for (const [cwd, rs] of byCwd) {
     const cf = computeToolFriction(rs);
-    const tasks = rs.filter((r) => r.tool === "Task");
+    const tasks = rs.filter((r) => isSubagentRow(r));
     const byType = {};
     for (const t of tasks) { const k = String(t.subagent_type ?? "(未标)"); byType[k] = (byType[k] ?? 0) + 1; }
     let mins = 0, open = null;
