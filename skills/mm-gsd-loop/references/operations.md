@@ -154,6 +154,7 @@ npx mm-gsd-core install --yes      # install 脚本有交互提问,--yes 跳过
 
 **反例(2026-12-03, v0.7.29)**:当时误以为「release 失败 = 整条重来」;实际第 3 步已提交打标、第 4 步已 publish —— 重跑会让 0.7.29 变 0.7.30、0.7.29 成孤儿。教训:**版本号第 2 步就落盘,之后一律补步或显式版本号重跑**。核对命令:`npm view mm-gsd-core versions --json | findstr 0.7.29`(发过才有)。
 **反例(同次)**:git 凭据存的是 `monsterbude`,仓库属 `monsterbude123`,首推即拒;当时误以为「没权限 = 换 remote 或放弃」,实际是 helper 里账号错,`gh auth token --user <owner>` 覆盖即可。教训:**权限拒绝先分「账号错」与「真没权限」**。核对命令:`gh auth status`(看 keyring 里有哪些账号)。
+**反例(2026-12-04, v0.7.34,close 也吃同一坑)**:`mmc close` 报 `GraphQL: Resource not accessible by integration (addComment)` —— 同一个「活动账号是 GH_TOKEN 的错账号」问题,只是这次拒的是 gh 的 GraphQL 而不是 git push。修法相同:`$env:GH_TOKEN = gh auth token --user <owner>` 后重跑 close(gh-issues.mjs 用 `gh issue close --comment`,吃的就是这个 env)。**凡 gh 报权限错,先 `gh auth status` 分账号错** —— push 与 close 是同一根因的两个面。
 **反例(同次,归因坑)**:首推失败时误把「守卫拦了」和「凭据拒了」当同一件事 —— 实际守卫拦的是命令形状(push main)、GitHub 拒的是身份,两个修法不同:**先看 stderr 是 `mm-gsd:已拦截` 还是 `remote: Permission`**,再决定改命令还是改凭据。
 **反例(2026-12-03, v0.7.32,装回来源坑)**:断在第 7 步后照旧文档建议跑 `mmc sync`,版本号比对绿了但 manifest source 变 `repo:<路径>`,没过自己 4 行前的 `npm:` 验收判据 —— 工具自己的提示与自己的验收判据自相矛盾(I-030)。另两个同源坑:`npx mm-gsd-core update` 走 latest 通道装回旧版(0.7.22),补装必须 `npm i -g mm-gsd-core@<具体版本>`;install 脚本有交互提问,非交互环境卡死,要 `--yes`。教训:**装回验收认 source 字段,不认版本号;sync 与 npm install 是两条通道,断点恢复只许走 npm 那条**。
 
