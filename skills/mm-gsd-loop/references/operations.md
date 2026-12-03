@@ -150,6 +150,8 @@ npx mm-gsd-core install --yes      # install 脚本有交互提问,--yes 跳过
 
 然后核对 `~/.agents/skills/.mm-gsd-install.json` 的 `source` 字段等于 `npm:mm-gsd-core@<版本>`(:134 的验收判据)。**`mmc sync` 补不了这一步**:sync 装的是仓库副本,source 写 `repo:<路径>`,照它做版本号绿了但来源判据永远不达标 —— 旧提示「下次 mmc sync 会补上」(release-flow.mjs 0.7.32 及之前)是错的,I-030 已修。另注意顺序坑:npm 装完**不要**再跑 sync,它会把 source 盖回 repo。
 
+**装回 404 ≠ 没发出去**:publish 与 dist-tag add 都报成功后,registry CDN 有约 2-3 分钟复制延迟 —— 立刻 `npm view <pkg>@<版本>`(连 `--prefer-online` 也是)可能 404、dist-tags 还是旧版。0.7.33 实测:等了约 3 分钟才读到 next=0.7.33。先等再装,别把 CDN 延迟当 publish 失败去重发。
+
 **反例(2026-12-03, v0.7.29)**:当时误以为「release 失败 = 整条重来」;实际第 3 步已提交打标、第 4 步已 publish —— 重跑会让 0.7.29 变 0.7.30、0.7.29 成孤儿。教训:**版本号第 2 步就落盘,之后一律补步或显式版本号重跑**。核对命令:`npm view mm-gsd-core versions --json | findstr 0.7.29`(发过才有)。
 **反例(同次)**:git 凭据存的是 `monsterbude`,仓库属 `monsterbude123`,首推即拒;当时误以为「没权限 = 换 remote 或放弃」,实际是 helper 里账号错,`gh auth token --user <owner>` 覆盖即可。教训:**权限拒绝先分「账号错」与「真没权限」**。核对命令:`gh auth status`(看 keyring 里有哪些账号)。
 **反例(同次,归因坑)**:首推失败时误把「守卫拦了」和「凭据拒了」当同一件事 —— 实际守卫拦的是命令形状(push main)、GitHub 拒的是身份,两个修法不同:**先看 stderr 是 `mm-gsd:已拦截` 还是 `remote: Permission`**,再决定改命令还是改凭据。
