@@ -118,7 +118,8 @@ description: "极简 GSD 执行:施工方身份 —— 照 PLAN 施工,不重做
   不是发现一条修一条),再跑一次(≤2 轮)。**不做**「改一处 → 修一次 → 测一次 → 提交一次」:逐次循环里的重复检查没有新证据,只吃上下文。
   逐次提交可以(提交很便宜),但**贵的门禁不在票里跑**。
 - Write → commit 之间零叙述输出(截断是已知失败模式)。
-- frontmatter:`status: complete | halted`(halted 会阻塞下游,如实写)+ `commits:`(用 `git rev-parse`/`rev-list` **实测**,不手填;有代码变更但 commits=0 = 非法)+ `duration:`(本票**实测**耗时,压缩格式 `<数字><m|h>` 如 `35m`;检查器对 complete 的票强制此字段 —— 它是切分标准的校准数据,不是绩效分)+ requirements 完成清单 + `batch:`(本批 PLAN 编号)+ `batch-check-rounds:`(批级检查**实测**跑了几轮,不许填「无」)。
+- frontmatter:`status: complete | halted`(halted 会阻塞下游,如实写)+ `commits:`(用 `git rev-parse`/`rev-list` **实测**,不手填;有代码变更但 commits=0 = 非法)+ `duration:`(本票**实测**耗时,压缩格式 `<数字><单位>` 如 `35m` / `35min` / `2h`,不带空格;检查器对 complete 的票强制此字段 —— 它是切分标准的校准数据,不是绩效分)+ requirements 完成清单 + `batch:`(本批 PLAN 编号)+ `batch-check-rounds:`(批级检查**实测**跑了几轮,不许填「无」)。
+- **上下文占用自报**:被派为子代理时,收口汇报(或 SUMMARY)必须带一行上下文占用量(约数即可)——主上下文靠它执行 600k 触顶换新纪律(mm-gsd-loop「派活纪律」);逼近触顶就先收口按工件交接,不静默超限续做。
 - **requirements-completed 逐条对回 REQ**:`requirements-completed` 字段填的是本票**实际完成的 REQ-N** —— 不是把 PLAN 的 covers 复制过来,而是做完后回填;没做完的不写。完成声明与 REQ 清单一一对应,SUMMARY 才是可对账的完成证据。
 - 一行摘要必须具体("JWT 认证含刷新轮换,用 jose 库"✓ / "认证已实现"✗)。
 - Deviations 按 `[Rule N - 类型]` 记录;无偏差也要写 "None — plan executed exactly as written"。

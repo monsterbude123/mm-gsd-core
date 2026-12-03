@@ -182,13 +182,13 @@ export function runConvergenceCases({ eqN }) {
     return o;
   };
   writeFileSync(join(dir, ".planning", "99-02-PLAN" + MD), ["---", "phase: \"99\"", "---", "", "## T1"].join("\n"));
-  writeFileSync(join(dir, ".planning", "99-02-SUMMARY" + MD), ["---", "phase: \"99\"", "status: complete", "---", "", "夹具"].join("\n"));
+  writeFileSync(join(dir, ".planning", "99-02-SUMMARY" + MD), ["---", "phase: \"99\"", "status: complete", "duration: 35m", "---", "", "夹具"].join("\n"));
   const noConv = checkPlanCheckArtifacts({ dir: join(dir, ".planning"), plans: ["99-02-PLAN" + MD], summaries: ["99-02-SUMMARY" + MD], frontmatter: fmParse, supersededPhases: new Set() });
   eqN(noConv.some((m) => m.includes("99-02: 已经开工却没有预审结论")), true, "rcv-5 无 phase 级收敛工件时,缺票级预审工件照样判红(门没被放空)");
   const withConv = checkPlanCheckArtifacts({ dir: join(dir, ".planning"), plans: ["99-02-PLAN" + MD], summaries: ["99-02-SUMMARY" + MD], frontmatter: fmParse, supersededPhases: new Set(["99"]) });
   eqN(withConv.some((m) => m.includes("99-02: 已经开工却没有预审结论")), false, "rcv-6 phase 级收敛工件在场 ⇒ 票级预审被取代(R-26),不再报缺票级工件");
   writeFileSync(join(dir, ".planning", "99-03-PLAN" + MD), ["---", "phase: \"99\"", "---", "", "## T1"].join("\n"));
-  writeFileSync(join(dir, ".planning", "99-03-SUMMARY" + MD), ["---", "phase: \"99\"", "status: complete", "---", "", "夹具"].join("\n"));
+  writeFileSync(join(dir, ".planning", "99-03-SUMMARY" + MD), ["---", "phase: \"99\"", "status: complete", "duration: 35m", "---", "", "夹具"].join("\n"));
   writeFileSync(join(dir, ".planning", "99-03-PLAN-CHECK" + MD), fm({ status: "乱写", plan: "99-03", blockers: 0, warnings: 0 }));
   const badShape = checkPlanCheckArtifacts({ dir: join(dir, ".planning"), plans: ["99-03-PLAN" + MD], summaries: ["99-03-SUMMARY" + MD], frontmatter: fmParse, supersededPhases: new Set(["99"]) });
   eqN(badShape.some((m) => m.includes("99-03-PLAN-CHECK" + MD + ": status 非法或缺失")), true, "rcv-7 收敛取代只豁免「缺票级工件」,在场的票级工件形状非法照样判红");

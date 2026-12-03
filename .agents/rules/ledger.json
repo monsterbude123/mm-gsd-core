@@ -350,7 +350,7 @@
     {
       "id": "R-34",
       "status": "active",
-      "since": "0.7.29",
+      "since": "0.7.30",
       "statement": "运行期目录(.trae/.codegraph/.zcode)不许进 git:gitignore 必须命中目录探针,且索引里不得有任何已跟踪文件 —— 任一失效判红。运行期产物(prompt 原文、本机路径、索引缓存)随 release 入库等于把用户会话发上公网。",
       "check": "check-runtime-dir-untracked",
       "friction": "low",
@@ -387,7 +387,7 @@
       "claim": "预审的读取范围限定/同一张票复用同一代理/并发上限 4/600k 上下文触顶强制新开/角色在派发提示词里定位 —— 收敛纪律挂不上机器门(它们是编排层行为,没有工件可判)。",
       "status": "candidate",
       "why-not-active": "判据是过程性的:读取范围与代理复用发生在 agent 会话里,没有落盘工件可验;并发上限要宿主级编排器配合。600k 触顶与角色定位同理(I-028,2026-12-03):代理上下文占用只在会话内可见,角色由派发提示词锚定 —— 散文已落 loop 派活纪律节;若未来宿主 hook 能记录会话行为再升 R。",
-      "evidence": ".planning/28-REMEDIATION.md §3-B;.planning/issues/I-028.md"
+      "evidence": ".planning/28-REMEDIATION.md §3-B;skills/mm-gsd-loop/SKILL.md 派活纪律节(I-028, 0.7.31 起,.planning 运行期目录不入库故证据落散文)"
     },
     {
       "id": "C-08",
