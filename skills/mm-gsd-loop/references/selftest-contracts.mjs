@@ -24,6 +24,15 @@ export function runContractCases(t, x) {
   eqN(vt("passed", ["✓ VERIFIED", "✓ VERIFIED"], "None", "| Artifact | exists | substantive | wired |\n|---|---|---|---|\n| src/a.ts | ✓ | ✓ 212 行 | ✓ |"), 0, "Artifacts 表不该被误判成判定行");
   // 人工项清单不能把**粗体段落**当条目 —— 否则以 `**结论**` 收尾的 passed 报告会被误判成「有人工项」
   eqN(vt("passed", ["✓ VERIFIED", "✓ VERIFIED"], "None —— 全部由程序验证\n**结论**: 没有人工项"), 0, "粗体结论段落不算人工项");
+  // ISSUE-009 中文标题孪生:\b 对 CJK 无边界,旧正则的「人工验证/人工确认」是死分支,
+  // SKILL 自己的词「人工项」不在枚举 —— 中文标题路径整体失明,passed 可携带真实人工项。
+  // 只补封闭词汇,不放宽到「任何中文」:负例在场锁死这条边界。
+  const zhVt = (heading, human) => vt("passed", ["✓ VERIFIED", "✓ VERIFIED"], human, "", heading);
+  eqN(zhVt("## 人工验证", "- [ ] 导出后人工核对 CSV"), 1, "中文标题「人工验证」带真实条目却 passed 该判红(旧正则 \\b 对 CJK 死分支)");
+  eqN(zhVt("## 人工确认", "- [ ] 上线前人工确认开关"), 1, "中文标题「人工确认」带真实条目却 passed 该判红");
+  eqN(zhVt("## 人工项(恒发,不省略)", "- [ ] 导出后人工核对 CSV"), 1, "SKILL 自己的词「人工项」要认(mm-gsd-verify SKILL.md 标题形状)");
+  eqN(zhVt("## 人工项(恒发,不省略)", "None —— 全部由程序验证"), 0, "中文标题 + None 不该误伤");
+  eqN(zhVt("## 复核清单", "- [ ] 导出后人工核对 CSV"), 0, "非词汇中文标题不算人工节(不放宽到任何中文,防假红泛滥)");
   // decision-gates 的可逆性契约此前零自测覆盖。coveredIds 是本 phase 全部票的 covers 并集
   const dc = (md, refs) => { const errs = []; checkDecisions({ name: "t", ctxText: md, coveredIds: refs, e: (a) => errs.push(a) }); return errs.length; };
   eqN(dc("<decisions>\n### [D-01] 用 JWT,不用 session\n</decisions>", ["D-01"]), 1, "决策没标可逆性该判红");

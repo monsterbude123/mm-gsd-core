@@ -5,7 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { C, CHECKER, R, ROOT, bad, head, log, ok, pathBase, readJSON, rel, warn } from "./shared.mjs";
 import { deriveWaves } from "../../skills/mm-gsd-loop/references/worktree-view.mjs";
 import { collectFiles, collectScripts, countLines } from "../budget.mjs";
@@ -663,4 +663,34 @@ export async function checkChannelSafety(report) {
     }
     report.pass("发版只落 next 通道,latest 不动(publish " + pub.join(" ") + ")");
     return true;
+}
+
+// R-34:运行期目录不入库 —— .trae/(prompt 原文 + 本机路径)是运行期产物,
+// 随 release 入库等于把用户会话原文发上公网 npm(GitHub 侧也只是好一点)。
+// 历史教训:纯散文规则漏了三次(commit 4ecd3a8 / 8a9074f / 8895765),
+// 第三次是 agent 自己发版时又扫进去的 —— 散文拦不住 agent,只有门禁拦得住。
+// 判据必须双保险:gitignore 只防「新文件」,
+// 已跟踪文件(索引里有)的改动照样会被 git add -A 扫进提交 —— 这正是第三次复发的机制。
+export function checkRuntimeDirUntracked(report) {
+    let pass = true;
+    for (const dir of [".trae", ".codegraph", ".zcode"]) {
+      // 第一道:gitignore 必须命中该目录下的一个真实文件(防 ignore 规则写错/被删 —— 静默失效最危险)
+      const probe = R(dir, ".gitignore-probe");
+      const written = (() => { try { mkdirSync(R(dir), { recursive: true }); writeFileSync(probe, ""); return true; } catch { return false; } })();
+      if (written) {
+        // spawnSync(不是 execFileSync —— 后者返回 stdout Buffer 没有 .status,恒判红,违规测试抓出来的)
+        const r = spawnSync("git", ["check-ignore", "-q", probe], { cwd: ROOT });
+        // exit 0 = 被忽略(对);exit 1 = 没被忽略(门禁失效);error/null = git 出错,必须大声报
+        if (r.error || r.status === null) { report.fail(`${dir}/ ignore 探针跑不了(git 出错:${r.error?.message ?? "无 status"})—— 门禁无法自证,判红(fail-closed)`); pass = false; }
+        else if (r.status !== 0) { report.fail(`${dir}/ 没有被 .gitignore 命中 —— ignore 规则失效,release 的 git add -A 会把运行期产物扫进提交`); pass = false; }
+      } else {
+        report.fail(`${dir}/ 目录不可写,探针测试跳过 —— 门禁无法自证有效,判红(fail-closed)`);
+        pass = false;
+      }
+      // 第二道:索引里不许有任何该目录下的已跟踪文件
+      const tracked = execFileSync("git", ["ls-files", dir + "/"], { cwd: ROOT, stdio: [null, "pipe", "pipe"] }).toString().trim();
+      if (tracked) { report.fail(`${dir}/ 下有 ${tracked.split("\n").length} 个文件仍被 git 跟踪 —— gitignore 对已跟踪文件无效,必须 git rm --cached`); pass = false; }
+    }
+    if (pass) report.pass("运行期目录(.trae/.codegraph/.zcode)不入库:ignore 命中 + 索引干净(双保险 ✓)");
+    return pass;
 }

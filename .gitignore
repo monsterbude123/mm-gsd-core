@@ -20,6 +20,7 @@ skills/mm-gsd-board/build/
 
 # 工具产物与本地数据(release 流程会 git add -A,这些绝不能被扫进仓库)
 .codegraph/
+.trae/
 .v2c/
 .video_agent/
 .zcode/

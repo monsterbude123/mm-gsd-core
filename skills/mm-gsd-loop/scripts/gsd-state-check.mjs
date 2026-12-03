@@ -198,7 +198,16 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
   let skippedDone = 0;
   for (const rel of targets) {
     const path = resolve(rel);
-    if (!existsSync(path)) { e(`${rel}: 文件不存在`, "路径写错,或 PLAN 还没落盘"); continue; }
+    // ISSUE-005:解析后的目标 ≠ 用户给的路径时必须回显解析结果 —— 原样路径可能没错
+    // (相对路径被静默拼进 .planning/),报「路径写错」会让人对着一个本来正确的路径反复核对。
+    // 红绿判定不变:两个分支都走 e()(照红),只改诊断信息。
+    if (!existsSync(path)) {
+      const parsed = path === P(rel);   // 走了「拼进 .planning/」那条重解析路径
+      const asGiven = parsed && existsSync(rel);
+      e(`${rel}: 文件不存在${parsed ? `(已按 .planning/ 解析为 ${path})` : ""}`,
+        asGiven ? `该路径在 cwd 下真实存在,但相对路径被解析进 .planning/ —— PLAN要落在 .planning/ 下` : "路径写错,或 PLAN 还没落盘");
+      continue;
+    }
     const txt = readFileSync(path, "utf8");
     const fm = frontmatter(path) ?? {};
     const parsed = parsePlanFile(txt);

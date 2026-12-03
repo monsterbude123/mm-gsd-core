@@ -123,6 +123,51 @@ chmod +x .githooks/pre-commit && git config core.hooksPath .githooks
 11. 判据只写单元级断言 —— CLI 接线(遮蔽、输出通道、挂载点)永远测不到;有进程级表面的判据至少要一条 spawn CLI 断言退出码的负例(T-24)。
 12. 改了源不重渲染派生件 —— 派生件指着旧源,自检红或静默错;判「是否耦合」看指纹/hash,不是凭感觉(T-20 + T-24)。
 
+## 发版失败恢复(release 断在半路)
+
+`mmc release` 是七步串行。**版本号在第 2 步就写进 package.json 并在第 3 步入库** —— 所以从第 2 步起,`release --patch` 就不能再重跑(它会从已改的版本号再 bump 一次)。断在哪一步,以 release 输出的 `N/7` 步骤号为准(人眼可判)。
+
+断在第 6 步(push 权限拒绝 `Permission to <repo> denied to <user>`)时,本地已提交+已打标、npm 已发。补法只走 6、7 两步,不碰版本号:
+
+1. 推送换成本机 keyring 里**仓库属主**那份凭据:`$env:GH_TOKEN = gh auth token --user <owner>`,再 `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push --force-with-lease origin main --follow-tags`
+2. 复核远端标签:`git ls-remote --tags origin | findstr v<版本>` 必须有输出(push 返回 0 ≠ 标签在远端)
+3. 补第 7 步从 npm 装回,核对 `~/.agents/skills/.mm-gsd-install.json` 的 `source` 字段等于 `npm:<name>@<版本>`(不是仓库副本)
+
+MUST:断点以 `N/7` 步骤号判定,第 2 步之后不许 `release --patch` 重跑。MUST:补推后用 `ls-remote` 核对标签真到远端。MUST:装回后读 manifest 的 `source` 字段核对。
+NEVER:断在第 2 步之后重跑 `release --patch`(版本号被再 bump 一次)。要么补步,要么用**显式版本号**重跑:`mmc release <已写入的版本>` —— 代码里 `version !== pkg.version` 为假时不改写版本(release-flow.mjs:166-173)。
+NEVER:把「权限拒绝」直接当「真没权限」——先分账号错还是真没权限,两者修法完全不同。
+
+push 被本仓守卫拦「直接推保护分支」:守卫 `hooks/guard-dangerous-git.mjs:48`(注释)与 `:53`(判定)写明 `--force-with-lease` 不拦。发版推 main 属该出口的正当用例(历史不改写),不是绕过守卫。
+
+断在第 5 步(钉 next 失败)→ 版本已在 npm,补 `mmc promote <版本> --channel next --execute`(release-flow.mjs:211 提示原文「补一次:mmc promote <版本> --channel next --execute」);断在第 7 步(装回失败)→ npm 已有,补 `mmc sync`(release-flow.mjs:270 提示原文「npm 上已经有了,本机没更新 —— 下次 mmc sync 会补上」)。两步都**不需要重跑 release**。
+
+**反例(2026-12-03, v0.7.29)**:当时误以为「release 失败 = 整条重来」;实际第 3 步已提交打标、第 4 步已 publish —— 重跑会让 0.7.29 变 0.7.30、0.7.29 成孤儿。教训:**版本号第 2 步就落盘,之后一律补步或显式版本号重跑**。核对命令:`npm view mm-gsd-core versions --json | findstr 0.7.29`(发过才有)。
+**反例(同次)**:git 凭据存的是 `monsterbude`,仓库属 `monsterbude123`,首推即拒;当时误以为「没权限 = 换 remote 或放弃」,实际是 helper 里账号错,`gh auth token --user <owner>` 覆盖即可。教训:**权限拒绝先分「账号错」与「真没权限」**。核对命令:`gh auth status`(看 keyring 里有哪些账号)。
+**反例(同次,归因坑)**:首推失败时误把「守卫拦了」和「凭据拒了」当同一件事 —— 实际守卫拦的是命令形状(push main)、GitHub 拒的是身份,两个修法不同:**先看 stderr 是 `mm-gsd:已拦截` 还是 `remote: Permission`**,再决定改命令还是改凭据。
+
+## 三套 issue 体系与「已修复并发布」四层判据
+
+本仓同时存在三套 issue,归属不同环节,**状态互不同步是常态,不是 bug**。AGENTS.md「闭环两端」讲的是单条规则;这里补的是**三套并查的视角** —— 回答「哪些还没修复并发布」这种复合问题时,四层缺一层就报不全。
+
+| 体系 | 谁写 | 谁改状态 | 取号 | 查询 |
+|---|---|---|---|---|
+| `.issue/ISSUE-NNN.md` | 评审 stage-rotation-review | 评审只写 `open`;改 `done` 归修复方 | `next-issue-id.mjs` | `open-issues.mjs --list` |
+| `.planning/issues/I-NNN.md` + `LEDGER.md` | 修复环 | `mmc fix` / `mmc close` | **自动**:`mmc issue` 数 `I-*.md` +1(mmc.mjs:191);`inbox` 另数一遍(gh-issues.mjs:137)—— **两处计数口径不同,别手算** | 读 LEDGER |
+| GitHub issue | 使用方 `report` / `inbox` | `mmc close`(前置条件见 AGENTS.md 闭环两端) | GitHub | `gh issue list` |
+
+**判「已修复并发布」必须过四层**(与同文件「三层门禁」无关,那讲的是门禁分段):
+
+1. **修没修** —— 本体 `## 状态` + LEDGER 处置列。处置列词表 `open` / `fixed[ <版本>]` / `closed[ <版本>]`,**可带版本后缀**(`fixed 0.7.22`)。同一 ID 多行时**取最后一行**(I-023 有 `open` / `fixed 0.7.22` / `fixed 0.7.23(追记)` 三行)。
+2. **关没关** —— 已关的本地件状态被改写成 `closed` + `closed_at`(gh-issues.mjs:193-194)。**没有 github 行的停在 `fixed` 是合法终态**:`fixed (待 distill)` 在 verification-gates 里算闭环;且 `findRecurrences` 只对有 `closedAt` 的条目生效(gh-issues.mjs:73)—— 没有关闭日期就不会被自动 reopen。
+3. **发没发** —— `npm view mm-gsd-core dist-tags --json --prefer-online`。**必须带 `--prefer-online`**:npm packument 有本地缓存,不带它会读到晋级前的旧值(release-flow.mjs:70-72 有 2026-11-19 实测)。
+4. **装没装回** —— 发出去 ≠ 本机生效:`~/.agents/skills/.mm-gsd-install.json` 的 `source` 必须是 `npm:<name>@<版本>`,再 `npx mm-gsd-core doctor` 看漂移。release 第 7 步的判据是「**能装**」不是「查得到」(release-flow.mjs:238-241)。
+
+MUST:读 dist-tags 带 `--prefer-online`。MUST:LEDGER 多行取最后一行。MUST:判生效读 manifest `source` + `doctor`,不能只看 npm 上有没有。
+NEVER:把「GitHub 已 COMPLETED」当本地也闭环 —— I-016/I-019 就是 GitHub 关了、本地诉求仍成立,保留为开。
+NEVER:以为门禁会替你盯 `latest` 落后 —— **R-19 只判 `next` 不得比 `latest` 旧,`latest` 落后于 `next` 是合法绿**(release-flow.mjs:58-64),要晋级得人显式跑 promote。
+
+**反例(2026-12-03)**:被问「哪些 issue 还没修复并发布」时只查了 LEDGER 状态列,漏掉:(a) I-001/I-013/I-020 停在 `fixed (待 distill)`、LEDGER 无 `closed` 行 —— 状态合法但**教训尚未蒸馏入库**;(b) 0.7.23~0.7.29 四条修复只在 `next`,`latest` 还停 0.7.22。教训:**四层各查一遍,缺一层就报不全**。
+
 ## 时效三层(自包含定义)
 
 工件按时效分三层 —— append-only 审计工件(REQUIREMENTS / 双 LEDGER / artifact-ledger)是**冻结层,永不焚毁**;STATE 是**活跃层**,可整节改写;临时产物**从一开始就不落 .planning**(工程标准已禁项目根临时文件)。"焚毁"指清掉临时产物这回事,**只作用于临时层,不删任何审计工件** —— 与审计文化不冲突,别误读成"删历史"。

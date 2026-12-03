@@ -296,7 +296,7 @@
       "id": "R-29",
       "status": "active",
       "since": "0.7.5",
-      "statement": "discuss 落 REQ 前必须先深挖:每条用户诉求先答出四问(真实需求/谁消费/什么时候会废/做完长什么样),答案写进 CONTEXT 的 <mining> 节,确认门连深挖结论一起复述;机器门 checkRequirementMining 在 --plan 时核对本 phase 票覆盖的每条 REQ 都有四问,缺一条判红。豁免:只有写了 <mining> 节的 CONTEXT 才判(老项目豁免);REQUIREMENTS.md 标 (baseline 的 REQ 与 req-ledger 已处置的 REQ 不判。",
+      "statement": "discuss 落 REQ 前必须先深挖:每条用户诉求先答出四问(真实需求/谁消费/什么时候会废/做完长什么样)并标明来源,答案按五个固定标签行(四问 + 来源)写进 CONTEXT 的 <mining> 节,确认门连深挖结论一起复述;机器门 checkRequirementMining 在 --plan 时核对本 phase 票覆盖的每条 REQ 都有五行(四问 + 来源),缺任何一行判红(来源行非空、非占位、命中三前缀)。豁免:只有写了 <mining> 节的 CONTEXT 才判(老项目豁免);REQUIREMENTS.md 行内带 (baseline 标记的 REQ 与 req-ledger 已处置的 REQ 不判。",
       "check": "check-requirement-mining",
       "_note": "2026-11-19 phase 28-07 落地。用户当场指出「我没看见你深挖需求这个动作」—— 缺的是纪律这一步,不是执行者偷懒;phase 26 教训:纪律写了但没机器门等于没写。豁免两套口径照 verification-gates checkReqCoverage(baseline 行/req-ledger 已处置)。编号:28-07 票面原写 R-25(已被 28-11 的 check-review-scope 占用),按台账顺次落 R-29。",
       "_候选顾虑回应": "与 R-21(研究消费)、R-25(预审分类)不重叠:那条管研究产物被引用,这条管需求深挖四问进 CONTEXT。",
@@ -346,6 +346,17 @@
       "friction_note": "2026-11-22 上线(phase 35 T1);静态对账,只在改门禁或改文档时才可能红;上线当天即修掉一处真幽灵(theory.md 提及已不存在的 check-template-gates)",
       "_note": "C-05 升级为 R-33(原候选 claim:门禁报错附带的「怎么改」必须与门禁自己的判据同源 —— 判据与解法分叉,照着改还是红,更糟是照着改会把别的形态改坏;evidence: docs/lessons/2026-11-15-assertion-gates.md)。机器可判谓词是 35-01 Truths 谓词的收窄形态([AUTO] 授权,记录见 35-01-SUMMARY):门禁名全集 = CHECKS 键 ∪ tools/checks 与 references 导出的 check*/validate*;语料 = theory.md ∪ skills/*/SKILL.md ∪ gate-cases.json —— 全量 98 个导出逐一要求 prose 提及会让存量树恒红、把理论文档变成登记表(T-13/T-20),收窄后存量树零误红、两端判红照旧。A 向只判 CHECKS 键,camel 导出全集只参与 B 向解析。词边界防误伤(batch-check-rounds 不算提及)。与 R-16 分工:R-16 判登记三向齐(CHECKS↔gate-cases↔台账),本条判门禁名↔文档语料同步。",
       "_候选顾虑回应": "原候选说「要机器化得先有判据的唯一机器可读出处」——出处即 gate-cases.json(登记)+ theory/SKILL(阐述),双向可枚举后本条成立。"
+    },
+    {
+      "id": "R-34",
+      "status": "active",
+      "since": "0.7.29",
+      "statement": "运行期目录(.trae/.codegraph/.zcode)不许进 git:gitignore 必须命中目录探针,且索引里不得有任何已跟踪文件 —— 任一失效判红。运行期产物(prompt 原文、本机路径、索引缓存)随 release 入库等于把用户会话发上公网。",
+      "check": "check-runtime-dir-untracked",
+      "friction": "low",
+      "friction_note": "静态双判据(git check-ignore 探针 + git ls-files),只在动 .gitignore 或误 git add 运行期目录时才可能红",
+      "_note": "2026-12-03 立门(ISSUE-006 第三次复发)。历史:散文规则 + .gitignore 政策行漏了三次(commit 4ecd3a8 / 8a9074f / 8895765)——第三次是 agent 自己发版时 git add -A 又扫进去的,散文拦不住 agent。判据双保险的机制:.gitignore 只防「新文件」,已跟踪文件的改动照样被 add -A 扫进提交(0.7.29 时实测 +44 行正是这个机制)——所以两条都必须查。探针用真实文件跑 git check-ignore(规则写错/被删 → 门禁失效 → 红),fail-closed:目录不可写也判红。活违规输入上线时已实测:git add -f .trae/x → 第二道判红;git rm --cached → 绿。",
+      "_候选顾虑回应": "规则 17(提交前扫 diff 查本机路径)是提交侧人肉纪律且跨项目;本条是仓库侧机器门,判的是「运行期目录整体不入库」这一结构性事实,两者互补不重叠。"
     }
   ],
   "candidates": [
@@ -379,10 +390,31 @@
       "evidence": ".planning/28-REMEDIATION.md §3-B"
     },
     {
+      "id": "C-08",
+      "claim": "exec 期纪律 analysis-paralysis(超过计划步数仍在探索 → 强制停下按已完成范围收口)无台账落点。",
+      "status": "candidate",
+      "why-not-active": "判据是过程性的:「还在探索」「按已完成范围收口」发生在 agent 会话里,没有落盘工件可判 —— 探索到第几步算超、收口算不算按范围,都得人看会话记录。与 C-06/C-07 同族(编排层行为,造不出违规样例)。散文落 mm-gsd-exec/SKILL.md:3,37,82 与 references/failure-modes.md:5;若未来宿主 hook 能记录会话步数与工件产出比,再升 R。",
+      "evidence": "skills/mm-gsd-exec/SKILL.md:3,37,82;skills/mm-gsd-loop/references/failure-modes.md:5"
+    },
+    {
       "id": "C-07",
       "claim": "编排层三件纪律:①新增带判据的机器门上线前必被独立上下文用计划外形状攻一轮 ②有进程级表面的判据必须有一条真跑命令+断言退出码的负例 ③派生层与源层有耦合(有指纹)时改源必重渲染。",
       "status": "candidate",
       "why-not-active": "判据是过程性的:对抗审查该不该派、断言写成什么形态、是否重渲染,都发生在 agent 会话里,没有可判工件 —— 造不出违规样例就做不了门禁(与 C-06 同族)。三条的实质形态与判据边界落 docs/theory.md T-24,那里能写清「什么时候会害人」与「为什么不能门禁化」;散文在 theory 层可被引用,门禁层判不了。"
+    },
+    {
+      "id": "C-09",
+      "claim": "规划期禁止实现 deferred 条目:用户「以后能不能…」的诉求落进 deferred 后,规划阶段只许记录不许实现(范围蔓延纪律)。",
+      "status": "candidate",
+      "why-not-active": "判据是过程性的:「某条 deferred 在规划期被实现了」没有落盘工件可判 —— deferred-ledger.mjs 目前只被 debt-panel.mjs:22 消费做欠账展示,不参与拦截;gsd-state-check.mjs 与台账里 grep deferred 全零命中,造不出违规样例就做不了门禁(与 C-06/C-07/C-08 同族,编排层行为)。若未来 PLAN 票面或工件强制引用 deferred 编号做对账,再升 R。",
+      "evidence": "skills/mm-gsd-discuss/SKILL.md:57"
+    },
+    {
+      "id": "C-10",
+      "claim": "gap 闭环「修完对账」:修复计划引用 gap_id,修完标 resolved_by(附证据)对账关闭 —— 该纪律无机器判据、台账无落点。",
+      "status": "candidate",
+      "why-not-active": "机器化要先给 validateVerification 造出违规样例:实测「删 FAILED 行转 passed」与「passed 且 Gaps 节残留未销号条目」两条路径都返回 [](verification-gates.mjs:96-97 只挡正文有 ✗ FAILED 却写 passed,:106/:109 score 对账为 warn 级不拦人)——间接门禁不覆盖删行与残留两半;且全仓 .mjs 对 gap_id/resolved_by 零引用,当前没有可对账的工件关系。落点在 verification-gates.mjs 的 validateVerification(:77,与 :96 的 FAILED 判据同处),造出会红负例后再升 R。",
+      "evidence": "skills/mm-gsd-verify/SKILL.md:40;skills/mm-gsd-verify/templates/verification.md:54"
     }
   ]
 }

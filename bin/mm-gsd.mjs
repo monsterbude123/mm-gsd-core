@@ -105,6 +105,10 @@ ${C.b}mm-gsd${C.x} — 极简 GSD 核心安装器
   ${C.b}check --plan-check${C.x} <PLAN>  显式校验一份计划:现在能不能开工(退出码 0 = 能)
   ${C.b}spec${C.x} render|check|import|--list|--ticket  人读 SPEC/TICKETS 双形态(render --what spec|tickets / check [--self-only] / import [--dry-run])
   ${C.b}context-pack${C.x} <file...>  静态提取目标文件的 export/interface 签名(紧凑 <interfaces> 块,贴进 PLAN 压薄 read_first)
+  ${C.b}stage${C.x} --ticket <NN-MM> [--plan <PLAN>]  逐文件 staging(禁 add -A,每个文件一次)
+  ${C.b}commit${C.x} --ticket <NN-MM> --message <text|@file>  按计划提交,核对 files/action 与实际 diff
+  ${C.b}summary${C.x} --ticket <NN-MM>        落 SUMMARY 原子块(commits 必须实测,不自填)
+  ${C.b}wave-check${C.x} --phase <NN> --wave <N> [--baseline <路径>] [--dry]  批次收尾门禁(批图/决策核销)
   ${C.b}update${C.x}             先对齐 registry 上的最新版,再机械覆盖:技能整删重拷、宿主卡无条件刷新、守卫/工具遥测脚本刷新
       --next                 跟预发布通道(next)而不是正式通道(latest)
       --local                 更新当前项目的 ./.agents/skills/(跳过宿主卡)

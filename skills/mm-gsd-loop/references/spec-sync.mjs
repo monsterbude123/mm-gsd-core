@@ -779,7 +779,7 @@ function usage() {
     "  spec --list [--phase <NN>]                                    列出 SPEC 节与 TICKETS 票号",
     "  spec --ticket <NN-MM>                                         打印单票只读面",
     "",
-    "退出码:0 成功 / 1 判红或拒写 / 2 用法错误。没有 --what all(两源不齐时语义歧义)。",
+    "退出码:0 成功 / 1 判红 / 2 用法错误或拒写(渲染区 self 不符)。没有 --what all(两源不齐时语义歧义)。",
     "--self-only:CI 无源时只验渲染区未被改(跳过 src 与 REQ 存在性并出 note)。",
   ].join("\n");
 }

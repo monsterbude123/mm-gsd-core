@@ -13,10 +13,13 @@ description: 定时轮换评审五步环的一个格子：每轮从 discuss/plan
 1. **选格** —— 跑 `next-stage.mjs next` 拿 stage；完成判据：stdout JSON 的 `data.stage` 属五格且 ≠ 上次（幂等：本轮 `land` 前重复跑返回同一格）。
 2. **载规则** —— 读 `~/.trae-cn/user_rules/` 下全部 `rule-*.md` + 仓根 `AGENTS.md`；完成判据：后续每条发现都能引用具体规则条目。
 3. **读演化** —— 跑 `understanding.mjs get` 取锚点（null 则取最近 20 条 commit 起步），用它到 HEAD 的范围读 commit msg、提炼演化方向，**追加**一节到 `.issue/UNDERSTANDING.md` 后跑 `understanding.mjs set` 记下新 HEAD；完成判据：新节含 commit 范围与方向判断，旧节一字不动。
-4. **评审** —— 按 `references/review-checklist.md` 逐项评该格的 SKILL/scripts/门禁/文档（先过一遍 `references/execution-lessons.md` 的证据纪律），产出 issue 草稿；完成判据：每条草稿带可复核证据（file:line 或命令输出）。
-5. **自审** —— 只列证据逐条核对：证据真实？规则依据在？与 `.issue/INDEX.md` 已有条目重复？站不住的删或降级，不补写新结论。
+4. **评审** —— **先跑 `open-issues.mjs --list`**：状态非 `open` 的条目（`done`/`wontfix`/`dup`）**直接跳过，不再重新审计**（重复审计是最贵的浪费，这正是状态列存在的理由）；然后按 `references/review-checklist.md` 逐项评该格的 SKILL/scripts/门禁/文档（先过一遍 `references/execution-lessons.md` 的证据纪律），产出 issue 草稿；完成判据：每条草稿带可复核证据（file:line 或命令输出）。
+5. **自审** —— 只列证据逐条核对：证据真实？规则依据在？与 `.issue/INDEX.md` 已有条目重复？（**同根因若已 `done` = 已修，不要重报；仍 `open` = 算重复**）站不住的删或降级，不补写新结论。
 6. **对抗** —— 派一个全新上下文子代理，喂 `references/adversarial-brief.md` 任务书 + 草稿与源文件路径（不带自审倾向，按 execution-lessons 条 9 死判据核草稿无比较级/排序词）；完成判据：拿到逐条 keep/drop 裁决表（裁决行数 = 草稿条数）+ 至少 2 条盲区。
-7. **落盘** —— 过双审的草稿：`next-issue-id.mjs` 取号（取号后立即写文件，编号即文件名）→ 写 `.issue/ISSUE-NNN.md` → `.issue/INDEX.md` 追加一行 → **必跑** `next-stage.mjs land`（零发现也要跑，否则轮换卡在原格）。
+7. **落盘** —— 过双审的草稿：`next-issue-id.mjs` 取号（取号后立即写文件，编号即文件名）→ 写 `.issue/ISSUE-NNN.md` → `.issue/INDEX.md` 追加一行**（第 2 列状态必须写 `open`，6 列齐全，否则 `open-issues.mjs` 判红）** → **必跑** `next-stage.mjs land`（零发现也要跑，否则轮换卡在原格）。
+
+**状态词表与归属**：`open` 待处理 / `done` 已修复并实测验证 / `wontfix` 决定不修（正文写理由）/ `dup` 重复（正文引被重复的 ID）。
+**评审方只写 `open`（落新 issue 时）；把 `open` 改成 `done` 是修复方的活** —— 修完必须回写状态并附实测证据（命令 + exit code），否则下一轮评审仍会把它当待办重新审计一遍。状态改错或漏改由 `open-issues.mjs` 的列数/词表/双向对账门禁兜底。
 
 **分叉**：对抗全推翻 → 0 issue 也算完成，`land` 照跑；脚本报 `state_corrupt` → 按其 hint 重建状态再跑；首跑无锚点 → 走步骤 3 的 null 分支；发现的问题想直接修 → 停，本技能只落 issue。
 
@@ -29,6 +32,7 @@ node .agents/skills/stage-rotation-review/scripts/next-stage.mjs status   # 查�
 node .agents/skills/stage-rotation-review/scripts/understanding.mjs get   # 读演化锚点（无文件回 null）
 node .agents/skills/stage-rotation-review/scripts/understanding.mjs set   # 写锚点为当前 HEAD（文件缺失则建）
 node .agents/skills/stage-rotation-review/scripts/next-issue-id.mjs       # 取下一个 issue 号
+node .agents/skills/stage-rotation-review/scripts/open-issues.mjs         # 待处理清单(--list 人读 / --all 全量);兼 INDEX 格式门禁,exit 1 = 索引坏了
 ```
 
 ## §5 参考文件

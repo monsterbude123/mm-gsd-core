@@ -54,7 +54,11 @@ function truthVerdicts(text) {
  * `* 条目` / `- [ ] 条目` 照旧认(松手就会把真人工项漏成假绿,T-03)。
  */
 function humanItems(text) {
-  const m = text.match(/^#{2,4}\s*[^\n]*\b(Human\s+Verification|人工验证|人工确认)\b[^\n]*$/im);
+  // ISSUE-009:\b 是 ASCII 词边界,对 CJK 字符两侧永远不成立 —— 旧写法
+  // \b(人工验证|人工确认)\b 是死分支,中文标题整体失明;SKILL 自己的词「人工项」
+  // (mm-gsd-verify SKILL.md:46/:84)也不在枚举里。英文保留 \b(防 Human VerificationX),
+  // 中文词不加边界,词汇仍封闭 —— 不放宽到「任何中文都算人工项」。
+  const m = text.match(/^#{2,4}\s*[^\n]*(?:\bHuman\s+Verification\b|人工验证|人工确认|人工项)[^\n]*$/im);
   if (!m) return 0;
   const rest = text.slice(m.index + m[0].length);
   const next = rest.search(/\n#{2,4}\s/);

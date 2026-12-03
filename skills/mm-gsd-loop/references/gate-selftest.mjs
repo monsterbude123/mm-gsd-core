@@ -20,8 +20,8 @@ import { fileURLToPath } from "node:url";
 const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
 
 /** 跑一遍自测,返回失败条数 */
-// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
-const SELFTEST_CASES_TOTAL = 612;
+// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言;ISSUE-009 +5 人工项中文标题孪生):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
+const SELFTEST_CASES_TOTAL = 617;
 
 export function runSelfTest(splitDeps) {
   const { eq, eqN, eqArr, st } = mkAssert();
@@ -56,11 +56,11 @@ export function runSelfTest(splitDeps) {
   eqArr(splitDeps("01, 03"), ["01", "03"], "多依赖应拆分");
   // 验收结论一致性闸:一条证明会红,一条证明不误伤。小节标题逐字抄自 templates/verification.md(含括号后缀):第一版写的是裸标题,自测永远绿而真实报告永远不触发。
   const HUMAN_H = "## Human Verification Required(机器验不了,恒发不省略)";
-  const vt = (status, rows, human, extra = "") => {
+  const vt = (status, rows, human, extra = "", heading = HUMAN_H) => {
     const v = rows.filter((r) => r.startsWith("✓")).length;
     const doc = `---\nstatus: ${status}\nscore: ${v}/${rows.length}\n---\n\n## Observable Truths\n\n| # | Truth | 状态 | 证据 |\n|---|---|---|---|\n`
       + rows.map((r, i) => `| T${i + 1} | 导出 CSV | ${r} | 证据 ${i + 1} |`).join("\n")
-      + `\n${extra}\n${HUMAN_H}\n\n${human}\n`;
+      + `\n${extra}\n${heading}\n\n${human}\n`;
     return validateVerification(doc, status).filter((i) => i.level !== "warn").length;
   };
   eqN(vt("passed", ["✓ VERIFIED", "✗ FAILED"], "None"), 1, "正文有 FAILED 却写 passed 应判红");
