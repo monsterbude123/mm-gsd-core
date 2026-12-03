@@ -267,7 +267,11 @@ export function makeReleaseFlow({ log, ok, bad, warn, head, C, health, exec = ex
         ok(`本机 ~/.agents/skills/ 已更新到 ${version}(来源已核对:${mf.source})`);
       } catch (e) {
         bad("装回本机失败:" + String(e.stdout || "") + String(e.stderr || e.message).split("\n")[0]);
-        log("      npm 上已经有了,本机没更新 —— 下次 mmc sync 会补上");
+        // 不能建议 mmc sync —— sync 装仓库副本(source=repo:),4 行前的验收判据要求 source=npm:,
+        // 照它做永远过不了。2026-12-03 v0.7.32 实测踩坑(I-030)。
+        log("      npm 上已经有了,补装走 npm 通道(带版本号,不带 = latest 旧版):");
+        log("        npm i -g " + pkg.name + "@" + version + " && npx " + pkg.name + " install --yes");
+        log("      然后核对 ~/.agents/skills/.mm-gsd-install.json 的 source === npm:" + spec);
         return 1;
       } finally { rmSync(sb, { recursive: true, force: true }); }
 

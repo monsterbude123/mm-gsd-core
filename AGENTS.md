@@ -166,8 +166,11 @@ npx mm-gsd-core doctor             # 看装的是哪一版、有没有漂移(doc
 (版本 / 来源 / 时间 / 每个技能的指纹),doctor 拿它和当前包比对,漂移会报出来。
 
 **`sync` 装的是仓库副本,和 npm 包不完全一样**(仓库多带 `skills/mm-gsd-board/ui/` 源码,
-npm 包按 `files` 白名单把它排掉了)。要对齐「用户拿到的那一份」,跑 `npx mm-gsd-core update`
-或让 `release` 的最后一步从 npm 装回。
+npm 包按 `files` 白名单把它排掉了)。要对齐「用户拿到的那一份」,走 npm 通道带版本号装
+(`npm i -g mm-gsd-core@<版本> && npx mm-gsd-core install --yes`)或让 `release` 的最后一步从 npm 装回。
+**别用 `npx mm-gsd-core update` 补装刚发的版**——update 走 latest 通道,只会装回旧的正式版,
+不会带来刚发到 next 的那份(2026-12-03 实测装回 0.7.22)。装回验收认 manifest 的 `source`
+字段等于 `npm:<name>@<版本>`,sync 的 repo 来源过不了这道判据(I-030)。
 
 `release` 的最后一步是**从 npm 装回本机**,不是从仓库装 —— 这样装回来的就是别人会拿到的那一份,
 不会出现「本地改了没发出去」的错觉。

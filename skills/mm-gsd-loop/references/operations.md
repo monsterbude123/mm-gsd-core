@@ -129,7 +129,7 @@ chmod +x .githooks/pre-commit && git config core.hooksPath .githooks
 
 断在第 6 步(push 权限拒绝 `Permission to <repo> denied to <user>`)时,本地已提交+已打标、npm 已发。补法只走 6、7 两步,不碰版本号:
 
-1. 推送换成本机 keyring 里**仓库属主**那份凭据:`$env:GH_TOKEN = gh auth token --user <owner>`,再 `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push --force-with-lease origin main --follow-tags`
+1. 推送换成本机 keyring 里**仓库属主**那份凭据(PowerShell;git-bash 用 `export GH_TOKEN=$(gh auth token --user <owner>)`):`$env:GH_TOKEN = gh auth token --user <owner>`,再 `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push --force-with-lease origin main --follow-tags`
 2. 复核远端标签:`git ls-remote --tags origin | findstr v<版本>` 必须有输出(push 返回 0 ≠ 标签在远端)
 3. 补第 7 步从 npm 装回,核对 `~/.agents/skills/.mm-gsd-install.json` 的 `source` 字段等于 `npm:<name>@<版本>`(不是仓库副本)
 
@@ -137,13 +137,23 @@ MUST:断点以 `N/7` 步骤号判定,第 2 步之后不许 `release --patch` 重
 NEVER:断在第 2 步之后重跑 `release --patch`(版本号被再 bump 一次)。要么补步,要么用**显式版本号**重跑:`mmc release <已写入的版本>` —— 代码里 `version !== pkg.version` 为假时不改写版本(release-flow.mjs:166-173)。
 NEVER:把「权限拒绝」直接当「真没权限」——先分账号错还是真没权限,两者修法完全不同。
 
-push 被本仓守卫拦「直接推保护分支」:守卫 `hooks/guard-dangerous-git.mjs:48`(注释)与 `:53`(判定)写明 `--force-with-lease` 不拦。发版推 main 属该出口的正当用例(历史不改写),不是绕过守卫。
+push 被本仓守卫拦「直接推保护分支」:守卫 `skills/mm-gsd-loop/hooks/guard-dangerous-git.mjs:48`(注释)与 `:53`(判定)写明 `--force-with-lease` 不拦。发版推 main 属该出口的正当用例(历史不改写),不是绕过守卫。
 
-断在第 5 步(钉 next 失败)→ 版本已在 npm,补 `mmc promote <版本> --channel next --execute`(release-flow.mjs:211 提示原文「补一次:mmc promote <版本> --channel next --execute」);断在第 7 步(装回失败)→ npm 已有,补 `mmc sync`(release-flow.mjs:270 提示原文「npm 上已经有了,本机没更新 —— 下次 mmc sync 会补上」)。两步都**不需要重跑 release**。
+断在第 5 步(钉 next 失败)→ 版本已在 npm,补 `mmc promote <版本> --channel next --execute`(release-flow.mjs:211 提示原文「补一次:mmc promote <版本> --channel next --execute」)。两步都**不需要重跑 release**。
+
+断在第 7 步(装回失败)→ npm 已有,补装**只能走 npm 通道**,不许 `mmc sync`:
+
+```bash
+npm i -g mm-gsd-core@<版本>        # 必须带版本号:不带 = latest 通道(可能是旧版,实测曾装回 0.7.22)
+npx mm-gsd-core install --yes      # install 脚本有交互提问,--yes 跳过
+```
+
+然后核对 `~/.agents/skills/.mm-gsd-install.json` 的 `source` 字段等于 `npm:mm-gsd-core@<版本>`(:134 的验收判据)。**`mmc sync` 补不了这一步**:sync 装的是仓库副本,source 写 `repo:<路径>`,照它做版本号绿了但来源判据永远不达标 —— 旧提示「下次 mmc sync 会补上」(release-flow.mjs 0.7.32 及之前)是错的,I-030 已修。另注意顺序坑:npm 装完**不要**再跑 sync,它会把 source 盖回 repo。
 
 **反例(2026-12-03, v0.7.29)**:当时误以为「release 失败 = 整条重来」;实际第 3 步已提交打标、第 4 步已 publish —— 重跑会让 0.7.29 变 0.7.30、0.7.29 成孤儿。教训:**版本号第 2 步就落盘,之后一律补步或显式版本号重跑**。核对命令:`npm view mm-gsd-core versions --json | findstr 0.7.29`(发过才有)。
 **反例(同次)**:git 凭据存的是 `monsterbude`,仓库属 `monsterbude123`,首推即拒;当时误以为「没权限 = 换 remote 或放弃」,实际是 helper 里账号错,`gh auth token --user <owner>` 覆盖即可。教训:**权限拒绝先分「账号错」与「真没权限」**。核对命令:`gh auth status`(看 keyring 里有哪些账号)。
 **反例(同次,归因坑)**:首推失败时误把「守卫拦了」和「凭据拒了」当同一件事 —— 实际守卫拦的是命令形状(push main)、GitHub 拒的是身份,两个修法不同:**先看 stderr 是 `mm-gsd:已拦截` 还是 `remote: Permission`**,再决定改命令还是改凭据。
+**反例(2026-12-03, v0.7.32,装回来源坑)**:断在第 7 步后照旧文档建议跑 `mmc sync`,版本号比对绿了但 manifest source 变 `repo:<路径>`,没过自己 4 行前的 `npm:` 验收判据 —— 工具自己的提示与自己的验收判据自相矛盾(I-030)。另两个同源坑:`npx mm-gsd-core update` 走 latest 通道装回旧版(0.7.22),补装必须 `npm i -g mm-gsd-core@<具体版本>`;install 脚本有交互提问,非交互环境卡死,要 `--yes`。教训:**装回验收认 source 字段,不认版本号;sync 与 npm install 是两条通道,断点恢复只许走 npm 那条**。
 
 ## 三套 issue 体系与「已修复并发布」四层判据
 

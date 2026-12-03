@@ -146,9 +146,11 @@ try {
     add("installed-version-drift", "alert", "~/.agents/skills/.mm-gsd-install.json 不存在(从未 sync/release 装回)");
   } else {
     const inst = JSON.parse(readFileSync(installPath, "utf8"));
-    const ok = inst.version === pkg.version;
+    // 判据认 source 不只认版本号(I-030):sync 装仓库副本,版本号绿了但来源不是 npm,
+    // 「装回的是别人会拿到的那一份」就没成立 —— 只比版本号会把这种漂移判绿(假绿)。
+    const ok = inst.version === pkg.version && inst.source === "npm:" + pkg.name + "@" + pkg.version;
     add("installed-version-drift", ok ? "ok" : "alert",
-      `已装 ${inst.version} vs 包 ${pkg.version}${ok ? "" : " — 发了新版但未装回(跑 mmc release 或 mmc sync)"}`);
+      `已装 ${inst.version}(${inst.source ?? "无来源"}) vs 包 ${pkg.version}${ok ? "" : " — 发了新版但未从 npm 装回(断点恢复:npm i -g <name>@<版本> + npx <name> install --yes,见 operations.md 发版失败恢复)"}`);
   }
 } catch (e) {
   add("installed-version-drift", "error", String(e).slice(0, 80));
