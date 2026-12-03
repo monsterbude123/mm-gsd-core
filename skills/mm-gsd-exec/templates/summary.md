@@ -5,6 +5,7 @@
 phase: 01
 status: complete
 commits: 3
+duration: "35m"                <!-- 本票实测耗时(派发到收口);压缩格式 <数字><m|h>。是切分标准的校准数据,不是绩效分 -->
 requirements-completed: [REQ-3, REQ-4]
 batch: "01-02"                 <!-- 本批 PLAN 编号:同批的票一起落地、一起检查 -->
 batch-check-rounds: 1          <!-- 批级检查实测跑了几轮(一次修完再跑一次,最多 2);不许填「无」 -->

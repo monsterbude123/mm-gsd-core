@@ -39,6 +39,7 @@ D-NN 会判过时(staleDecisions,decision-gates.mjs 的反向核销);决策写�
 | **一个判定只能有一个 owner** | `docs/adr/5057-one-owner-per-workflow-verdict.md`(289 行) | **本表最该读的一份**。它记录了同一个判定在 4 处被推导、词表互不一致的完整事故 |
 | 判定词表(封闭枚举) | `src/gate-verdict.cts` | verdict 类型与退出码的推导 |
 | 证据三态(found / none / could-not-read) | `src/gate-evidence.cts` | **空文件 ≠ 文件不存在 ≠ 读不到** —— 三者必须分开 |
+| 票时长遥测(I-028 拟建) | `src/state.cts:1240-1386` + `src/frontmatter.cts:1398` | **GSD 把时长做成一等公民**:SUMMARY frontmatter 必填 `duration`,STATE 聚合 `| Plan \| Duration \| Tasks \| Files |` 表 —— 切分标准由历史时长校准,不是拍脑袋预算 |
 
 **已知差距**:mm-gsd 没有「一个 owner」的概念,状态词表在检查器里散落多处。
 

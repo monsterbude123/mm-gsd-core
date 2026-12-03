@@ -206,9 +206,9 @@ export function runContractCases(t, x) {
   for (const ph of ["07", "12", "13"]) writeFileSync(join(dR, ".planning", `${ph}-RESEARCH.md`), "见 src/a.cts:3 的结论\n");
   const rcons = (name, txt = "read_first: src/a.mjs") => { const errs = []; checkResearchConsumed({ name, phase: name.slice(0, 2), root: dR, text: txt, e: (m) => errs.push(m), w: () => {} }); return errs; };
   eqN(rcons("07-R1-PLAN.md").length, 1, "研究消费门:R 票 07-R1 未收口 → 照判不豁免");
-  writeFileSync(join(dR, ".planning", "13-R1-SUMMARY.md"), '---\nphase: "13"\nplan: "R1"\nstatus: complete\ncommits: 1\n---\n');
+  writeFileSync(join(dR, ".planning", "13-R1-SUMMARY.md"), '---\nphase: "13"\nplan: "R1"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n');
   eqN(rcons("13-R1-PLAN.md").length, 0, "研究消费门:R 票 13-R1 已收口 → 豁免生效(修前解析 null,豁免对 R 票永不生效)");
-  writeFileSync(join(dR, ".planning", "12-34-SUMMARY.md"), '---\nphase: "12"\nplan: "34"\nstatus: complete\ncommits: 1\n---\n');
+  writeFileSync(join(dR, ".planning", "12-34-SUMMARY.md"), '---\nphase: "12"\nplan: "34"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n');
   eqN(rcons("12-34-PLAN.md").length, 0, "研究消费门:常规票 12-34 收口豁免照旧(捕获整票号,行为零变化)");
   const rreq = (name) => { const errs = []; checkResearch({ name, phase: name.slice(0, 2), root: dR, files: ["a/x.ts", "b/y.ts", "c/z.ts"], goal: "先深入了解清楚", e: (m) => errs.push(m), w: () => {} }); return errs; };
   eqN(rreq("13-R1-PLAN.md").length, 0, "研究触发门:R 票 13-R1 已收口 → 豁免生效");

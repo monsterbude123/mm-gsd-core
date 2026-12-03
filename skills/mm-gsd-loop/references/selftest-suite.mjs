@@ -209,10 +209,10 @@ export function runConvergenceCases({ eqN }) {
   writeFileSync(join(e2ePlan, "STATE.md"), "---\nstatus: verifying\nactive_phase: \"\"\n---\n");
   writeFileSync(join(e2ePlan, "29-CONTEXT.md"), "---\nphase: \"29\"\n---\n\n<domain>\n夹具\n</domain>\n");
   writeFileSync(join(e2ePlan, "29-01-PLAN.md"), "---\nphase: \"29\"\nplan: \"01\"\n---\n\n## T1\n");
-  writeFileSync(join(e2ePlan, "29-01-SUMMARY.md"), "---\nphase: \"29\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n夹具\n");
+  writeFileSync(join(e2ePlan, "29-01-SUMMARY.md"), "---\nphase: \"29\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n夹具\n");
   // 另一个 phase 的票(28-01):没有自己的收敛工件
   writeFileSync(join(e2ePlan, "28-01-PLAN.md"), "---\nphase: \"28\"\nplan: \"01\"\n---\n\n## T1\n");
-  writeFileSync(join(e2ePlan, "28-01-SUMMARY.md"), "---\nphase: \"28\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n夹具\n");
+  writeFileSync(join(e2ePlan, "28-01-SUMMARY.md"), "---\nphase: \"28\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n夹具\n");
   const checkerPath = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "gsd-state-check.mjs");
   // 检查器有红项时退出码非 0 → execFileSync 抛错,stdout 得从 err 里取(丢了就变成假绿)
   const runCheckerJson = (dir) => {
@@ -238,7 +238,7 @@ export function runConvergenceCases({ eqN }) {
   writeFileSync(join(phDir, ".planning", "STATE.md"), "---\nstatus: verifying\nactive_phase: \"29\"\n---\n");
   writeFileSync(join(phPhase, "29-CONTEXT.md"), "---\nphase: \"29\"\n---\n\n<domain>\n夹具\n</domain>\n");
   writeFileSync(join(phPhase, "29-01-PLAN.md"), "---\nphase: \"29\"\nplan: \"01\"\n---\n\n## T1\n");
-  writeFileSync(join(phPhase, "29-01-SUMMARY.md"), "---\nphase: \"29\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n夹具\n");
+  writeFileSync(join(phPhase, "29-01-SUMMARY.md"), "---\nphase: \"29\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n夹具\n");
   writeFileSync(join(phPhase, "29-REVIEW-CONVERGENCE.md"), fm({ phase: "29", round: 1, new_judgment: 0, open_judgment: 0, status: "passed" }) + "\n# 29 收敛\n");
   const phJson = runCheckerJson(phDir);
   eqN(!!phJson, true, "rcv-10a phases 布局:检查器跑完了并输出 JSON");
@@ -666,7 +666,7 @@ export function runCoverageCases({ eqN, eqArr }) {
   eqN(planExists(dir, "06-99"), false, "不存在的票不算存在");
   // ---- R 票票号孪生(36-R2,I-023):判活票名解析认点修 <NN>-Rk 整票号 —— 修前解析 null,已收口 R 票豁免永不生效(活票误红) ----
   mkPlan("06-R1-PLAN.md", "D-01, D-09");
-  writeFileSync(join(planning, "06-R1-SUMMARY.md"), '---\nphase: "06"\nplan: "R1"\nstatus: complete\ncommits: 1\n---\n');
+  writeFileSync(join(planning, "06-R1-SUMMARY.md"), '---\nphase: "06"\nplan: "R1"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n');
   eqN(run("06-R1-PLAN.md").errs.length, 0, "R 票名解析认点修格式:已收口 R 票走判活豁免(修前解析 null 判活误红)");
   rmSync(dir, { recursive: true, force: true });
 }
@@ -952,7 +952,7 @@ export function runStateDeriveCases({ eqN }) {
   writeFileSync(join(pl, "STATE.md"), "---\nstatus: verifying\nactive_phase: \"99\"\n---\n");
   writeFileSync(join(pl, "99-CONTEXT.md"), "---\nphase: \"99\"\n---\n\n# 99 CONTEXT\n\n<domain>\n\u5939\u5177\n</domain>\n\n<decisions>\n- [D-01] reversible \u2014 \u5939\u5177\n</decisions>\n\n<specifics>\n- \u5939\u5177\n</specifics>\n\n<deferred>\n- \u65e0\n</deferred>\n");
   writeFileSync(join(pl, "99-01-PLAN.md"), "---\nphase: \"99\"\nplan: \"01\"\n---\n\n## T1\n");
-  writeFileSync(join(pl, "99-01-SUMMARY.md"), "---\nphase: \"99\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n\u5939\u5177\n");
+  writeFileSync(join(pl, "99-01-SUMMARY.md"), "---\nphase: \"99\"\nstatus: complete\ncommits: 1\nduration: 35m\nduration: 35m\n---\n\n## One-liner\n\n\u5939\u5177\n");
   const baseline = JSON.parse(readFileSync(fileURLToPath(new URL("../selftests/fixtures/state-demo/baseline.json", import.meta.url)), "utf8"));
   const checker = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
   let out = "";
@@ -977,6 +977,31 @@ export function runStateDeriveCases({ eqN }) {
     console.log(`  ! 差异@${i}: got=${a.slice(Math.max(0, i - 50), i + 70)} | want=${b.slice(Math.max(0, i - 50), i + 70)}`);
   }
   eqN(JSON.stringify(json) === JSON.stringify(baseline), true, "state-baseline-b 夹具输出与基线逐字一致 —— 判据变了这里会红");
+  // ---- duration 契约(I-028):complete 的 SUMMARY 必须带实测时长;缺/非法判红,合法与 halted 豁免 ----
+  const runDur = (fm) => {
+    const d = mkdtempSync(join(tmpdir(), "mm-gsd-dur-"));
+    const p = join(d, ".planning");
+    mkdirSync(p, { recursive: true });
+    writeFileSync(join(p, "STATE.md"), "---\nstatus: verifying\nactive_phase: \"99\"\n---\n");
+    writeFileSync(join(p, "99-CONTEXT.md"), "---\nphase: \"99\"\n---\n\n# 99 CONTEXT\n\n<domain>\n夹具\n</domain>\n\n<decisions>\n- [D-01] reversible — 夹具\n</decisions>\n\n<specifics>\n- 夹具\n</specifics>\n\n<deferred>\n- 无\n</deferred>\n");
+    writeFileSync(join(p, "99-01-PLAN.md"), "---\nphase: \"99\"\nplan: \"01\"\n---\n\n## T1\n");
+    writeFileSync(join(p, "99-01-SUMMARY.md"), fm);
+    let o = "";
+    try { o = execFileSync(process.execPath, [checker, "--json"], { cwd: d, encoding: "utf8", stdio: "pipe", env: { ...process.env, GSD_SANDBOX: "1", GSD_PROJECT_DIR: "", GIT_DIR: "no-such-git-dir", GSD_TELEMETRY_PATH: join(tmpdir(), "mm-gsd-dur-telemetry.jsonl") } }); }
+    catch (e) { o = String(e.stdout || ""); }
+    let j = null;
+    try { j = JSON.parse(o); } catch {}
+    rmSync(d, { recursive: true, force: true });
+    return j;
+  };
+  const durRed = runDur("---\nphase: \"99\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n夹具\n");
+  eqN((durRed?.errors ?? []).some((e) => e.message.includes("duration")), true, "dur-1 complete 缺 duration → 判红(时长遥测断流是错误不是警告)");
+  const durBad = runDur("---\nphase: \"99\"\nstatus: complete\ncommits: 1\nduration: 大约半小时\n---\n\n## One-liner\n\n夹具\n");
+  eqN((durBad?.errors ?? []).some((e) => e.message.includes("duration")), true, "dur-2 duration 非压缩格式(散文估时)→ 判红");
+  const durOk = runDur("---\nphase: \"99\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n夹具\n");
+  eqN((durOk?.errors ?? []).some((e) => e.message.includes("duration")), false, "dur-3 合法 duration(35m)不误伤(只剩既有预审红)");
+  const durHalted = runDur("---\nphase: \"99\"\nstatus: halted\ncommits: 0\n---\n\n## One-liner\n\n夹具\n");
+  eqN((durHalted?.errors ?? []).some((e) => e.message.includes("duration")), false, "dur-4 halted 豁免(没跑完的票没有时长可记)");
   rmSync(fx, { recursive: true, force: true });
   // ---- tier 升档制夹具(phase 38 REQ-80):同形工件只差 tier 声明,断言逐票升档放行;
   // 常规路径(无任何声明)与历史逐字一致 —— 六夹具各锚一条判据,反例证判别力不证放水。
@@ -1010,7 +1035,7 @@ export function runStateDeriveCases({ eqN }) {
     "STATE.md": `---\nstatus: completed\nactive_phase: "96"${st}\n---\n`,
     "96-CONTEXT.md": CTX96,
     "96-01-PLAN.md": `---\nphase: "96"\nplan: "01"${pt}\n---\n\n## T1\n`,
-    "96-01-SUMMARY.md": "---\nphase: \"96\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n\u5939\u5177\n",
+    "96-01-SUMMARY.md": "---\nphase: \"96\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n\u5939\u5177\n",
     "96-VERIFICATION.md": VER96,
   });
   // F1 升档:STATE L2 + PLAN L3 → 该票按 L3 走全环(预审门照跑),项目级不联动(SHIP 豁免照旧)
@@ -1120,8 +1145,8 @@ export function runStateDeriveCases({ eqN }) {
     "96-CONTEXT.md": CTX96,
     "96-01-PLAN.md": `---\nphase: "96"\nplan: "01"\ntier: ${t1}\n---\n\n## T1\n`,
     "96-02-PLAN.md": `---\nphase: "96"\nplan: "02"\ntier: ${t2}\n---\n\n## T1\n`,
-    "96-01-SUMMARY.md": "---\nphase: \"96\"\nplan: \"01\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n\u5939\u5177\n",
-    "96-02-SUMMARY.md": "---\nphase: \"96\"\nplan: \"02\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n\u5939\u5177\n",
+    "96-01-SUMMARY.md": "---\nphase: \"96\"\nplan: \"01\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n\u5939\u5177\n",
+    "96-02-SUMMARY.md": "---\nphase: \"96\"\nplan: \"02\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n\u5939\u5177\n",
     "96-VERIFICATION.md": VER96,
   });
   const b07A = runT(mixFiles("L1", "L3"));
@@ -1587,7 +1612,7 @@ export function runSpecGateCases(st) {
       "STATE.md": "---\nstatus: executing\nactive_phase: \"40\"\nspec_contract: \"40\"\n---\n",
       "40-01-PLAN.md": plan40("01", "a.mjs"),
       "40-02-PLAN.md": plan40("02", "b.mjs"),
-      "40-01-SUMMARY.md": "---\nphase: \"40\"\nstatus: complete\ncommits: 1\n---\n\n## One-liner\n\n夹具\n",
+      "40-01-SUMMARY.md": "---\nphase: \"40\"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n\n## One-liner\n\n夹具\n",
     });
     dirs.push(j);
     const rj = runChecker(j, ["--json"]);

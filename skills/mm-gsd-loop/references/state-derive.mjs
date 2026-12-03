@@ -124,6 +124,10 @@ export async function stateContracts(x) {
     else if (!SUMMARY_STATUSES.includes(sfm.status)) err(`${s}: status 非法值 "${sfm.status}"`, `改为 ${SUMMARY_STATUSES.join(" 或 ")}`);
     else if (sfm.status === "halted") warn(`${s}: status=halted —— 有未解决的阻碍目标,不算完成`, "补修复计划或如实留待下个 phase;别拿它当完成");
     if (sfm && !/^\d+$/.test(sfm.commits ?? "")) err(`${s}: commits 非纯数字 "${sfm.commits ?? "(缺)"}" —— 必须 git rev-list 实测`, "git rev-list --count <base>..HEAD");
+    // duration 契约(I-028,2026-12-03):票级实测耗时是切分标准的校准数据 ——
+    // 缺失 = 时长遥测断流,observe 侧与切分校准都失去输入。complete 才要求:halted 的票本来就没跑完,没有时长可记。
+    if (sfm?.status === "complete" && !/^\d+\s*(m|min|h)$/.test(String(sfm.duration ?? "").trim()))
+      err(`${s}: duration 缺失或格式非法 "${sfm.duration ?? "(缺)"}" —— 须为实测耗时,压缩格式 <数字><m|h>(如 35m / 2h)`, "主上下文派发时记起点、收口时记终点,写实测值不估");
   }
   // ---- 提交 scope 警告(phase 15 D-02):commits 数字实测的另一半 —— 主题里没有 (<票号>): scope 就是人工回填(issue #19 实测 2 票)----
   // 黄不拦红:commits 数字本身已由上面契约实测过,scope 是质量提示;与 commits(全批数)同口径比较。

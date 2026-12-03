@@ -79,7 +79,7 @@ export function runIntegrationCases(t) {
     mkShipped(dC);
     writeFileSync(join(dC, ".planning", "01-R1-PLAN.md"), '---\nphase: "01"\nplan: "R1"\n---\n');
     writeFileSync(join(dC, ".planning", "01-R1-PLAN-CHECK.md"), '---\nstatus: passed\nplan: "01-R1"\nblockers: 0\nwarnings: 0\n---\n');
-    writeFileSync(join(dC, ".planning", "01-R1-SUMMARY.md"), '---\nphase: "01"\nplan: "R1"\nstatus: complete\ncommits: 1\n---\n');
+    writeFileSync(join(dC, ".planning", "01-R1-SUMMARY.md"), '---\nphase: "01"\nplan: "R1"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n');
     const vt = readFileSync(join(dC, ".planning", "01-VERIFICATION.md"), "utf8");
     writeFileSync(join(dC, ".planning", "01-VERIFICATION.md"), vt.replace("## Human", "## 重验记录\n\n- R1: passed — 重验 登录安全\n\n## Human"));
     eqN(runJson(dC).derived, "shipped", "R 票收口且重验 passed → 回 shipped");
@@ -112,13 +112,13 @@ export function runIntegrationCases(t) {
     // 修前解析 null,已收口 R 票豁免永不生效(活票误红);⑧ 常规票同路径零变化锚。
     const dG = mkRDir(["R1"]);
     writeFileSync(join(dG, ".planning", "01-R1-PLAN.md"), '---\nphase: "01"\nplan: "R1"\n---\n');   // 去掉 goal:活票会判红「缺 goal」
-    writeFileSync(join(dG, ".planning", "01-R1-SUMMARY.md"), '---\nphase: "01"\nplan: "R1"\nstatus: complete\ncommits: 1\n---\n');
+    writeFileSync(join(dG, ".planning", "01-R1-SUMMARY.md"), '---\nphase: "01"\nplan: "R1"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n');
     const rG = runCk(dG, ["--plan", ".planning/01-R1-PLAN.md"]);
     eqN(rG.code === 0 && !rG.out.includes("缺 goal"), true, "R 票已收口 → 退出全部门禁(判活解析认 R 票,修前判活误红)");
     rmSync(dG, { recursive: true, force: true });
     const dH = mkRDir([]);
     writeFileSync(join(dH, ".planning", "01-02-PLAN.md"), '---\nphase: "01"\nplan: "02"\n---\n');   // 同款无 goal 常规票
-    writeFileSync(join(dH, ".planning", "01-02-SUMMARY.md"), '---\nphase: "01"\nplan: "02"\nstatus: complete\ncommits: 1\n---\n');
+    writeFileSync(join(dH, ".planning", "01-02-SUMMARY.md"), '---\nphase: "01"\nplan: "02"\nstatus: complete\ncommits: 1\nduration: 35m\n---\n');
     const rH = runCk(dH, ["--plan", ".planning/01-02-PLAN.md"]);
     eqN(rH.code === 0 && !rH.out.includes("缺 goal"), true, "常规票收口豁免照旧(捕获整票号,行为零变化)");
     rmSync(dH, { recursive: true, force: true });

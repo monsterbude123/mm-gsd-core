@@ -50,6 +50,7 @@ mm-gsd check --plan-check .planning/<NN-MM>-PLAN.md
 - **复核规则**：提示词用第 1 步输出里打印的那段（判据权威在 `mm-gsd-verify` 的「执行前预审」节：四个判断维度、severity 必填、写不变式、只报不处方）。第一维 REQ 基线以 `REQUIREMENTS.md` 为准；子代理只返回发现清单文本，不写文件；`PLAN-CHECK` 工件(`<NN-MM>-PLAN-CHECK.md`,`status: passed|blocked`)由主流程落盘，**放在本 phase 的工件目录**（根级布局 `.planning/`,phases 布局 `.planning/phases/<NN>/`）。走 phase 一次预审的 phase 则落 `<NN>-REVIEW-CONVERGENCE.md`，票级工件可以不存在 —— 检查器认这个取代关系（R-26）。
 - **不能派子代理时**：**停下,把提示词原样交回编排层或用户**；不派独立复核就宣布 L3「通过」等于拆除预审门。
 - **有界修订 ≤2 轮**：BLOCKER 交回 plan 修（要改决策才回 `mm-gsd-discuss`），修完重跑第 1 步；两轮 issue 数不降 → 停下升级到人。INFO 照列但不挡。
+- **多轮核销复用上轮 Judge**：冷隔离的红线是「Judge 不得核销自己写的东西」，不是「每轮必须新开」。修复者不是上轮 Judge 时，**resume 上轮 Judge** 做增量核销（已完成 → `resume`；仍在后台运行 → SendMessage）——它持有发现清单上下文，只核对点名过的修复；仅当上轮 Judge 自己就是修复者时才新开。resume 失败或上下文触顶（600k）→ 新开并**只喂工件**：上轮发现清单 + 已核销状态，冷启动只读清单不重读全量。
 
 ### 收敛判据
 
