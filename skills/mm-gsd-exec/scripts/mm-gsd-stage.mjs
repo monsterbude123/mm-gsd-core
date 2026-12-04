@@ -119,8 +119,14 @@ try {
       }
       staged++;
     }
-    if (!failMsg && staged === 0 && ignored.length === paths.length) {
-      failMsg = `✗ 本票 files_modified 全部被 .gitignore 忽略,没有可暂存的内容:${ignored.join(", ")}`;
+    // 「一条都没暂进去」里有两种不同的洞(I-029),必须分开:
+    //   ① 被 .gitignore 挡住 —— 路径**永远**进不了索引(票面宣称要改它,实际改了也提交不上去);
+    //   ② 全部还没落盘(不在磁盘也不在索引)—— 新文件正常形态,「跳过不算失败」是既有契约(见 --help)。
+    // 旧判据只覆盖①的极端形态(全部被忽略:ignored.length===paths.length),于是
+    // 「部分 skip + 部分忽略」时 staged 也是 0 却 exit 0 —— 调用方以为暂存完成,票面宣称的文件一个没进去。
+    // 真判据:staged===0 且**有被忽略的**(ignored>0)⇒ 判红;纯 skip(ignored=0)⇒ 照旧 exit 0。
+    if (!failMsg && staged === 0 && ignored.length > 0) {
+      failMsg = `✗ 本票 files_modified 一条都没暂存成功(被 .gitignore 忽略 ${ignored.length} 条:${ignored.join(", ")}${skipped.length ? `;另有 ${skipped.length} 条不在磁盘也不在索引` : ""})—— 票面宣称要改的文件没有进索引,不许当成功`;
     }
     if (!failMsg) {
       const st = gitEnv(["status", "--porcelain"], isoEnv());

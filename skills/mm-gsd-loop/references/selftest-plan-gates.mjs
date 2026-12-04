@@ -95,6 +95,46 @@ export function runPlanGateCases(t, x) {
     eqN(c3.code === 0 && !existsSync(join(d, ".planning", ".commit.lock")), true, "孤儿锁(>30s 且 PID 已退出)自动回收后照常提交");
     rmSync(d, { recursive: true, force: true });
   }
+  // ---- I-029②:「一条都没暂进去」不许 exit 0(假成功)—— stage/commit 同判据 ----
+  // 形状:一条被 .gitignore 挡住 + 一条不在磁盘也不在索引 ⇒ staged=0、ignored=1、skipped=1。
+  // 旧判据只覆盖「全部被忽略」(ignored.length===paths.length),这个混合形状 staged=0 却 exit 0 ——
+  // 调用方以为暂存完成,票面宣称要改的文件一个都没进索引。
+  // 反向孪生:纯 skip(全都不在磁盘也不在索引,ignored=0)⇒ 「跳过不算失败」是既有契约,照旧 exit 0。
+  {
+    const STAGE = fileURLToPath(new URL("../../mm-gsd-exec/scripts/mm-gsd-stage.mjs", import.meta.url));
+    const COMMIT = fileURLToPath(new URL("../../mm-gsd-exec/scripts/mm-gsd-commit.mjs", import.meta.url));
+    const d = mkdtempSync(join(tmpdir(), "mm-gsd-nostage-"));
+    mkdirSync(join(d, ".planning"), { recursive: true });
+    const g = (args) => {
+      try { return { code: 0, out: execFileSync("git", args, { cwd: d, encoding: "utf8", stdio: "pipe" }) }; }
+      catch (e) { return { code: e.status ?? 1, out: String(e.stdout || "") + String(e.stderr || "") }; }
+    };
+    const runTool = (script, args) => {
+      try { return { code: 0, out: execFileSync(process.execPath, [script, ...args], { cwd: d, encoding: "utf8", stdio: "pipe" }) }; }
+      catch (e) { return { code: e.status ?? 1, out: String(e.stdout || "") + String(e.stderr || "") }; }
+    };
+    g(["init"]); g(["config", "user.name", "t"]); g(["config", "user.email", "t@t"]);
+    writeFileSync(join(d, "base.txt"), "base\n");
+    g(["add", "base.txt"]); g(["commit", "-q", "-m", "init"]);
+    writeFileSync(join(d, ".gitignore"), "secret.txt\n");
+    // 混合形状:secret.txt 被 gitignore 挡住(在磁盘上),ghost.txt 不在磁盘也不在索引
+    writeFileSync(join(d, "secret.txt"), "s\n");
+    writeFileSync(join(d, ".planning", "14-01-PLAN.md"),
+      '---\nphase: "14"\nplan: "01"\nfiles_modified:\n  - secret.txt\n  - ghost.txt\ndepends_on: []\n---\n\n### T1 事\n- **files**: secret.txt, ghost.txt\n');
+    const mixStage = runTool(STAGE, ["--ticket", "14-01"]);
+    eqN(mixStage.code === 1 && mixStage.out.includes("一条都没暂存成功"), true,
+      "I-029②a stage:一条被忽略+一条未落盘(staged=0)→ 判红(旧判据只覆盖「全部被忽略」,这里 exit 0 是假成功)");
+    const mixCommit = runTool(COMMIT, ["--ticket", "14-01", "--message", "feat(14-01): mix"]);
+    eqN(mixCommit.code === 1 && mixCommit.out.includes("一条都没暂存成功"), true,
+      "I-029②b commit:同形状同判红(两处必须同改,D-03)");
+    eqN(g(["log", "--oneline"]).out.trim().split(/\r?\n/).length, 1, "I-029②c 判红时不产生提交(HEAD 仍只有 init 一条)");
+    // 反向孪生:纯 skip(ignored=0)照旧 exit 0 —— 「跳过不算失败」是既有契约,不许被这次收紧误伤
+    writeFileSync(join(d, ".planning", "14-02-PLAN.md"),
+      '---\nphase: "14"\nplan: "02"\nfiles_modified:\n  - ghost2.txt\ndepends_on: []\n---\n\n### T1 事\n- **files**: ghost2.txt\n');
+    const pureSkip = runTool(STAGE, ["--ticket", "14-02"]);
+    eqN(pureSkip.code === 0, true, "I-029②d stage:纯 skip(全未落盘、无忽略)→ 照旧 exit 0(跳过不算失败的既有契约不被误伤)");
+    rmSync(d, { recursive: true, force: true });
+  }
   // ---- 计划可信度(phase 09 D-07):前提存在性 / 载量 / 需求反核销 ----
   const d4 = mkdtempSync(join(tmpdir(), "mm-gsd-prem-"));
   mkdirSync(join(d4, "src"), { recursive: true }); writeFileSync(join(d4, "src", "a.mjs"), "x"); mkdirSync(join(d4, ".planning"), { recursive: true }); writeFileSync(join(d4, ".planning", "REQUIREMENTS.md"), "- REQ-1: 真需求\n");

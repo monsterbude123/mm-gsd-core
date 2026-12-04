@@ -16,7 +16,7 @@ import { join } from "node:path";
 /** 29 起新规划按 phase 一次预审;28 及更早的在制 phase 走祖父路径(决定 #3:存量施工不判死) */
 export const PHASE_CONVERGENCE_REQUIRED_FROM = 29;
 
-/** 机器可判签名(#10 四类 + #24 + F2/F5 措辞):预审工件里命中即分类降级,拦工交给 14 族机器门 */
+/** 机器可判签名(#10 四类 + #24 + F2/F5 措辞):预审工件里命中即分类降级,拦工交给 15 族机器门 */
 export const MACHINE_SIGNS = /(零匹配|自证|数错|二次解析|捕获邻接|恒真|基线里已经存在|零数据输入|判据失灵)/;
 
 /**
@@ -67,7 +67,7 @@ export function readPhaseConvergence(planDir, phase) {
   return out;
 }
 
-/** 预审工件的 blocker 行分类:命中机器可判签名的行不计入拦工(R-25),拦工交给 14 族机器门 */
+/** 预审工件的 blocker 行分类:命中机器可判签名的行不计入拦工(R-25),拦工交给 15 族机器门 */
 export function classifyArtifactBlockers(cfPath) {
   const text = existsSync(cfPath) ? readFileSync(cfPath, "utf8") : "";
   const machineLines = [];
@@ -137,7 +137,7 @@ export function checkPlanReady({ planPath }, phaseCtx = {}) {
   // 无 round 字段不判(历史工件零误伤)。
   const round = Number(fm.round ?? 0) || 0;
   if (round > 2) problems.push({ msg: `${base}: 预审轮次 round=${round} > 上限 2 —— 整改轮次到顶`, fix: "升级到人裁决分歧,agent 不再自开下一轮复审(plan-check 收敛判据)" });
-  // 机器可判发现分类降级(R-25):命中签名的 BLOCKER 行不计入拦工,拦工交给 14 族机器门(--plan)
+  // 机器可判发现分类降级(R-25):命中签名的 BLOCKER 行不计入拦工,拦工交给 15 族机器门(--plan)
   const cls = classifyArtifactBlockers(cf);
   classified.push(...cls.machineLines.map((l) => "[MACHINE-CLASSIFIABLE] " + l));
   if (st === "blocked") {

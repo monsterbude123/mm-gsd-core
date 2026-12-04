@@ -204,8 +204,14 @@ function runLocked() {
     }
     staged++;
   }
-  if (staged === 0 && ignored.length === paths.length) {
-    console.error(`✗ 本票 files_modified 全部被 .gitignore 忽略,没有可提交的内容:${ignored.join(", ")}`);
+  // 「一条都没暂进去」里有两种不同的洞(I-029),必须分开:
+  //   ① 被 .gitignore 挡住 —— 路径**永远**进不了索引(票面宣称要改它,实际改了也提交不上去);
+  //   ② 全部还没落盘(不在磁盘也不在索引)—— 新文件正常形态,「跳过不算失败」是既有契约。
+  // 旧判据只覆盖①的极端形态(全部被忽略),于是「部分 skip + 部分忽略」时 staged 也是 0 却 exit 0 ——
+  // 提交通道会拿一棵等于 HEAD 的树去提交,票面宣称要改的文件一个都没进去(stage 同改,D-03 要求两处同改)。
+  // 真判据:staged===0 且**有被忽略的**(ignored>0)⇒ 判红;纯 skip(ignored=0)⇒ 照旧走。
+  if (staged === 0 && ignored.length > 0) {
+    console.error(`✗ 本票 files_modified 一条都没暂存成功(被 .gitignore 忽略 ${ignored.length} 条:${ignored.join(", ")}${skipped.length ? `;另有 ${skipped.length} 条不在磁盘也不在索引` : ""})—— 票面宣称要改的文件没有进索引,不许当成功`);
     return 1;
   }
   console.log(`✓ 暂存 ${staged}/${paths.length} 条` + (skipped.length ? `;跳过 ${skipped.length} 条(不在磁盘也不在索引):${skipped.join(", ")}` : "") + (ignored.length ? `;忽略 ${ignored.length} 条(被 .gitignore 忽略):${ignored.join(", ")}` : ""));

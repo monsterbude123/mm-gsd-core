@@ -67,7 +67,7 @@ export function runWaveFromDagCases({ eqN }) {
   eqN(real06.get("28-06"), 5, "wvd-4 28-06 真实形态推导 5(手写 6 与之不符,门在 --plan 批图区判红)");
 }
 
-/** 14 族机器门用例组(28-10):真调 checkPlanQuality,判据掏空时这些锚点一起红 */
+/** 15 族机器门用例组(28-10):真调 checkPlanQuality,判据掏空时这些锚点一起红 */
 export function runReviewGateCases({ eqN }) {
   const mk = (verify) => [
     "---", "phase: \"41\"", "plan: \"01\"", "goal: 夹具票", "files_modified:", "  - bin/x.mjs",
@@ -137,6 +137,52 @@ export function runSequencingGateCases({ eqN }) {
     contextText: ctxWith(["| S0 | 模板 | 41-01 | 事实甲 | 判据甲 | 否 |", "| S1 | 门禁 | 41-02 | 事实乙 | 判据乙 | 是 |"]),
   }).problems.filter((p) => p.family === "sequencing");
   eqN(s5.length, 0, "seq-5 点修票 41-R1 未被点名 → 不判红(阶段序不约束 R 票)");
+}
+
+/** F17 deferred 认领未摘除用例组(I-035,#39):同一件工作双重呈现 → advisory 黄牌 */
+export function runDeferredClaimCases({ eqN }) {
+  const plan = (action, files = "bin/x.mjs") => [
+    "---", "phase: \"41\"", "plan: \"01\"", "goal: 夹具票", "files_modified:", "  - " + files,
+    "depends_on: []", "cwd: .", "---", "", "## T1 夹具", "", "- **files**: " + files,
+    "- **action**: " + action, "- **verify**: node -e \"1\"", "- **done**: 夹具",
+  ].join("\n");
+  const ctxWith = (deferred) => ["<deferred>", deferred, "</deferred>"].join("\n");
+
+  // 病:票面真去做了 deferred 里那条,deferred 没摘 → advisory 提示摘除
+  // 形状照真实工件(deferred 条目以 **粗体关键词** 开头,见 28-CONTEXT 的 <deferred> 段)
+  const r1 = checkPlanQuality(plan("实现导出 CSV 功能"), {
+    baseline: new Map(), contextText: ctxWith("- **导出 CSV 功能**:以后再说,独立 phase 处理"),
+  }).problems.filter((p) => p.family === "F17-deferred-claimed");
+  eqN(r1.length, 1, "F17-1 deferred 条目被本票认领 → 恰好一条发现");
+  eqN(r1[0]?.severity, "advisory", "F17-1b F17 是 advisory(黄牌,不拦工 —— 判断题归预审)");
+  eqN(r1[0]?.msg.includes("摘除") === true, true, "F17-1c 提示指向「摘除或改写范围」(双重呈现的治法)");
+
+  // 兄弟票认领也算(认领可能不发生在本票上)
+  const sib = ["---", "phase: \"41\"", "plan: \"02\"", "---", "", "## T1 兄弟票", "",
+    "- **files**: bin/y.mjs", "- **action**: 补导出 CSV 的后端接口", "- **done**: 夹具"].join("\n");
+  const r2 = checkPlanQuality(plan("无关动作"), {
+    baseline: new Map(), contextText: ctxWith("- **导出 CSV 功能**:以后再说,独立 phase 处理"), siblings: [sib],
+  }).problems.filter((p) => p.family === "F17-deferred-claimed");
+  eqN(r2.length, 1, "F17-2 deferred 条目被兄弟票认领 → 也报出(不能只看本票)");
+  eqN(r2[0]?.msg.includes("T1") === true, true, "F17-2b 报出的是认领那张票的票号");
+
+  // 反向孪生:deferred 与票面无实质重叠 → 零发现(不许泛报)
+  const r3 = checkPlanQuality(plan("改 bin/x.mjs 的运行"), {
+    baseline: new Map(), contextText: ctxWith("- **接入第三方支付网关**:将来考虑"),
+  }).problems.filter((p) => p.family === "F17-deferred-claimed");
+  eqN(r3.length, 0, "F17-3 deferred 与票面无重叠 → 零发现(不泛报)");
+
+  // 无 deferred 段 → 本门不适用(判不了不猜)
+  const r4 = checkPlanQuality(plan("实现导出 CSV 功能"), {
+    baseline: new Map(), contextText: "<domain>没有 deferred 段</domain>",
+  }).problems.filter((p) => p.family === "F17-deferred-claimed");
+  eqN(r4.length, 0, "F17-4 CONTEXT 无 <deferred> 段 → 本门跳过");
+
+  // 短片段不命中(噪声词):3 字标识符片段命中不算实质重叠
+  const r5 = checkPlanQuality(plan("补一个 yml 配置"), {
+    baseline: new Map(), contextText: ctxWith("- **配置文件 yaml**:以后再说"),
+  }).problems.filter((p) => p.family === "F17-deferred-claimed");
+  eqN(r5.length, 0, "F17-5 只命中 3 字标识符片段 → 零发现(命中判据要求 ≥4 字片段)");
 }
 
 /** phase 级收敛用例组(28-11):收敛取代票级、停滞升级、machine 分类降级、祖父路径 */
@@ -1458,6 +1504,16 @@ export function runSpecGateCases(st) {
   writeFileSync(specPath, specOrig.replace("夹具领域:人读 SPEC 与 TICKETS 的门。", ""), "utf8");
   eqN(has(gates(full, "L3").problems, "只读正文为空"), true, "spg-4 门③:只读正文为空 → 判红");
   writeFileSync(specPath, specOrig, "utf8");
+
+  // 门③的另一分支:**删掉一节标题**(不是清空正文)→ 也要判红。
+  // 这条分支此前零覆盖(spg-4 只测「正文为空」)—— 判据里 missing 那一支没被走过,
+  // 正是「缺节」这条路径可能悄悄坏掉而没人发现的形状(与 issue #6/#7/#8 同型:门看起来在跑)。
+  writeFileSync(specPath, specOrig.replace(/## Out of Scope\n[\s\S]*?(?=\n## )/, ""), "utf8");
+  const missGate = gates(full, "L3");
+  eqN(has(missGate.problems, "缺节"), true, "spg-18 门③:删掉一节标题 → 判红(缺节分支专属红样例)");
+  eqN(has(missGate.problems, "Out of Scope"), true, "spg-18b 缺节提示指名是哪一节(让人能直接定位,不必自己数节)");
+  writeFileSync(specPath, specOrig, "utf8");
+  eqN(gates(full, "L3").problems.length, 0, "spg-18c 还原后零问题(红样例不残留状态)");
 
   // 门④:US 缺 [REQ-N] / 引用不存在的 REQ → 判红。
   writeFileSync(specPath, specOrig.replace(" [REQ-51]", ""), "utf8");

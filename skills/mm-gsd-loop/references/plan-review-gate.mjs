@@ -1,4 +1,4 @@
-// plan-review-gate —— 14 族机器门(判据权威;--plan 的接线段只做注入与转发,改判据来这里)。
+// plan-review-gate —— 15 族机器门(判据权威;--plan 的接线段只做注入与转发,改判据来这里)。
 // 来源:研究台 src/gate.mjs 逐函数移植(phase 28-10),每个 detector 都溯源到 phase 28 预审里
 // 人报的一条 BLOCKER;F16 溯源 GitHub #24;F6 字节上限溯源总纲 §9.1(行数门对单行巨串失明)。
 // 纯函数:除调用方注入的基线快照外无仓库 I/O。ctx = { contextText, reqText, baseline: Map, planId }。
@@ -749,6 +749,106 @@ export function checkSequencing(planText, ctx, problems) {
   }
 }
 
+// ---- F17: deferred 条目已被票认领却还挂在账上(I-035,#39)----------------------
+// 病:discuss 期把「以后再做」的条目记进 CONTEXT <deferred>,plan 期某票真的去做了它,
+// 但 deferred 那行没摘 —— 同一件工作双重呈现(票面说在做、账上说还欠着),
+// 读的人只会挑一个信,另一个就是误判(依赖项被延后)。
+//
+// 判据:deferred 条目的关键词与票面的 covers/action/files 文本有实质重叠 → advisory。
+// 为什么是 advisory 不是 blocker(与 F3 同法理):「关键词重叠 ⇒ 同一件工作」是判断题,
+// 散文表达的工作项匹配率天然不高 —— 实测 F3 在 41 张人已接受的票上误报 ~35 张,
+// 永远红的门不是门。本族只提示「摘除或改写范围」,判红权留给预审的人。
+//
+// 摘词口径(照真实工件形状定,不照想象定):deferred 条目的形状是
+//   「**粗体关键词**:说明文字」或「- 说明文字」,关键词常含中文 + 标识符混合
+//   (如「**批注契约要不要单独一条机器门**(`annotation-gates.mjs`)」)。
+// 所以抽词分两路:
+//   ① 粗体前缀(**…**):整段是**工作项的名字** —— 这是最准的关键词,直接取;
+//   ② 标识符/路径片段(≥3 字符,如 annotation-gates.mjs / REQ-2 / D-12):能定位到具体东西。
+// 中文散说明里的连续汉字段(「不是并进」这类)不做词切分 —— 中文没有空格,
+// 按标点切出来的片段大半是噪声,匹配率反而更差(实测「导出 CSV 功能」被切成
+// 「导出」「功能」两段,两段都 <4 字,强命中判据一条都不成立)。
+// 命中判据:票面文本出现**粗体关键词原文**或**标识符片段** ⇒ 实质重叠。
+const DEF_MIN_TOKEN = 3;
+
+/**
+ * 从 deferred 条目文本抽关键词片段(粗体前缀 + 标识符/路径片段)。
+ *
+ * 粗体前缀「导出 CSV 功能」是一整个工作项名字,票面可能只说「补导出 CSV 的后端接口」
+ * —— 原文整串比对会漏(词序/增删字),所以粗体前缀再切分出**中文词与标识符**两个片段:
+ * 「导出 CSV 功能」→ 中文词「导出」「功能」+ 标识符「CSV」;命中任一即算实质重叠
+ * (标识符命中权重更高,中文词需 ≥2 字)。
+ *
+ * @param {string} text deferred 条目文本
+ * @returns {{strong: string[], weak: string[]}} strong=标识符/路径片段;weak=中文词片段
+ */
+export function deferredTokens(text) {
+  const s = String(text ?? "");
+  const strong = [];
+  const weak = [];
+  // ① 标识符/路径片段:含字母数字与 . _ - /(≥3 字符)
+  for (const m of s.matchAll(/[A-Za-z0-9_./-]{3,}/g)) {
+    const tok = m[0].replace(/^[./-]+|[./-]+$/g, "");
+    if (tok.length >= DEF_MIN_TOKEN) strong.push(tok);
+  }
+  // ② 中文词:从粗体前缀(工作项名字)里切连续汉字段(≥2 字);非粗体散说明不切(噪声大)
+  const bold = [...s.matchAll(/\*\*([^*\n]{4,})\*\*/g)].map((m) => m[1]);
+  const source = bold.length ? bold.join(" ") : "";
+  for (const m of source.matchAll(/[一-鿿]{2,}/g)) weak.push(m[0]);
+  return { strong: [...new Set(strong)], weak: [...new Set(weak)] };
+}
+
+/**
+ * CONTEXT 文本里的 <deferred> 段条目文本(逐条;多行说明合并成一条)。
+ * @param {string} contextText CONTEXT 全文
+ * @returns {string[]} 条目文本
+ */
+export function deferredEntries(contextText) {
+  const s = String(contextText ?? "");
+  const m = s.match(/<deferred>([\s\S]*?)<\/deferred>/i);
+  if (!m) return [];
+  const out = [];
+  for (const raw of m[1].split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    // 续行(缩进且上一条未结束)并进上一条 —— 说明文字跨行是真实形状
+    if (/^\s{2,}\S/.test(raw) && out.length) { out[out.length - 1] += " " + line; continue; }
+    const t = line.replace(/^[-*+]\s+/, "").trim();
+    if (!t) continue;
+    if (/^(?:无。?|none|-)$/i.test(t)) continue;
+    out.push(t);
+  }
+  return out;
+}
+
+function checkDeferredClaimed(tasks, ctx, problems) {
+  const entries = deferredEntries(ctx.contextText);
+  if (!entries.length) return;              // 没有 deferred 段 → 本门不适用(判不了不猜)
+  // 兄弟票:同一 phase 的其它 PLAN 全文(认领可能发生在兄弟票上,不止本票)
+  const siblingTasks = [];
+  for (const sib of ctx.siblings ?? []) siblingTasks.push(...parsePlan(sib).tasks);
+  const all = [...tasks, ...siblingTasks];
+  for (const entry of entries) {
+    const { strong, weak } = deferredTokens(entry);
+    if (!strong.length && !weak.length) continue;
+    for (const t of all) {
+      const surface = [t.labels.covers ?? "", t.labels.action ?? "", t.labels.files ?? "", t.labels.done ?? ""].join(" ");
+      if (!surface.trim()) continue;
+      // 命中判据:标识符片段(≥4 字符,如 CSV / annotation-gates.mjs)或中文词(≥2 字)出现即算实质重叠。
+      // 标识符门槛 4、标识符本身 3 字符起步 —— 「yaml」这种通用词不单独构成命中。
+      const hitStrong = strong.filter((tok) => tok.length >= 4 && surface.includes(tok));
+      const hitWeak = weak.filter((tok) => surface.includes(tok));
+      if (!hitStrong.length && !hitWeak.length) continue;
+      const shown = [...hitStrong, ...hitWeak].slice(0, 3);
+      problems.push({
+        family: "F17-deferred-claimed",
+        severity: "advisory",
+        msg: `deferred 条目「${entry.slice(0, 40)}」已被票 ${t.id} 认领(${shown.join("/")})—— 同一件工作双重呈现:从 deferred 摘除或改写范围`,
+      });
+    }
+  }
+}
+
 export function checkPlanQuality(planText, ctx = {}) {
   const { lines, tasks } = parsePlan(planText);
   ctx = { ...ctx, planText };
@@ -768,6 +868,7 @@ export function checkPlanQuality(planText, ctx = {}) {
   checkDeadTrigger(tasks, ctx, problems);
   checkExitCodeAdjacency(tasks, problems);
   checkSequencing(planText, ctx, problems);
+  checkDeferredClaimed(tasks, ctx, problems);
   return { problems, tasks: tasks.length };
 }
 
@@ -822,7 +923,9 @@ function selfcheck() {
   }
   console.log(`dirty 吸收 ${dirtyCaught}/${dirtyTotal} · clean 假红 ${cleanFails}/${cleanTotal}`);
   if (dirtyCaught !== dirtyTotal || cleanFails !== 0) process.exit(1);
-  console.log("clean 假红 0/14");
+  // 计数从实际夹具数出(F17 加进来后是 15)—— 硬编码「0/14」会与上面那行自相矛盾,
+  // 读的人只会挑一个信(与 deferred 双重呈现同一个病)。
+  console.log(`clean 假红 0/${cleanTotal}`);
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

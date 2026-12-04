@@ -438,7 +438,7 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
     for (const p of vg.checkTicketPremises(tickets, root)) e(p, "把路径改成真实存在的;这张票要产出的新文件写进 <files>,别在 read_first 里凭空引一个");
     for (const p of vg.checkTicketLoad(tickets)) e(p, "砍掉真理来源文件或拆票 —— read_first 是执行前要全部读完的清单");
     for (const p of vg.checkReqClaims(tickets, root)) e(p, "covers 只写真有的 REQ;要新需求就回 discuss 补进 REQUIREMENTS.md");
-    // 14 族机器门(28-10):人报 BLOCKER 里机器可判的发现在规划期当场判红,预审只看机器判不了的。
+    // 15 族机器门(28-10):人报 BLOCKER 里机器可判的发现在规划期当场判红,预审只看机器判不了的。
     // 判据权威在 references/plan-review-gate.mjs(本段只注入 ctx 与转发);基线按 §2.4 解析,
     // 锚点缺失 ⇒ 空 Map ⇒ 基线族跳过(判不了不猜),绝不回落 HEAD。F6 对 SIZE_EXEMPT 票豁免(决定 #1)。
     {

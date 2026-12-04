@@ -11,7 +11,7 @@ import { checkReqCoverage } from "./verification-gates.mjs";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runArtifactCases, runBoundaryCases, runConvergenceCases, runCoreBoundaryCases, runCoverageCases, runDecisionScopeCases, runLedgerGateCases, runPackCases, runPhaseHealthCases, runPlanCheckE2ECases, runPlanReadyCases, runPremiseLocateCases, runRequirementMiningCases, runReviewGateCases, runRouteCases, runSequencingGateCases, runStateDeriveCases, runTelemetryViewCases, runUpdateGateCases, runWaveFromDagCases, runWebTemplateGateCases } from "./selftest-suite.mjs";
+import { runArtifactCases, runBoundaryCases, runConvergenceCases, runCoreBoundaryCases, runCoverageCases, runDecisionScopeCases, runDeferredClaimCases, runLedgerGateCases, runPackCases, runPhaseHealthCases, runPlanCheckE2ECases, runPlanReadyCases, runPremiseLocateCases, runRequirementMiningCases, runReviewGateCases, runRouteCases, runSequencingGateCases, runStateDeriveCases, runTelemetryViewCases, runUpdateGateCases, runWaveFromDagCases, runWebTemplateGateCases } from "./selftest-suite.mjs";
 
 export function runContractCases(t, x) {
   const { eq, eqN, eqArr } = t;
@@ -148,6 +148,7 @@ export function runContractCases(t, x) {
   runWaveFromDagCases({ eqN });
   runReviewGateCases({ eqN });
   runSequencingGateCases({ eqN });
+  runDeferredClaimCases({ eqN });
   runConvergenceCases({ eqN });
   runStateDeriveCases({ eqN });
   runPackCases({ eqN });
