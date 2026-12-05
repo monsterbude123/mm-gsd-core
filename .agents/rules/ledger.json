@@ -415,6 +415,13 @@
       "status": "candidate",
       "why-not-active": "机器化要先给 validateVerification 造出违规样例:实测「删 FAILED 行转 passed」与「passed 且 Gaps 节残留未销号条目」两条路径都返回 [](verification-gates.mjs:96-97 只挡正文有 ✗ FAILED 却写 passed,:106/:109 score 对账为 warn 级不拦人)——间接门禁不覆盖删行与残留两半;且全仓 .mjs 对 gap_id/resolved_by 零引用,当前没有可对账的工件关系。落点在 verification-gates.mjs 的 validateVerification(:77,与 :96 的 FAILED 判据同处),造出会红负例后再升 R。",
       "evidence": "skills/mm-gsd-verify/SKILL.md:40;skills/mm-gsd-verify/templates/verification.md:54"
+    },
+    {
+      "id": "C-11",
+      "claim": "评审员按方向固定(方向=同一评审对象+同一打分口径,实例数=1全程复用;复用走 task_append 不新开)+ discuss 动作授权边界(用户原话有动作动词才动手,只有讨论类词时本轮写盘路径数=0)—— 两条纪律挂不上机器门。",
+      "status": "candidate",
+      "why-not-active": "判据是过程性的:评审员实例数与会话内写盘行为发生在 agent 会话里,没有落盘工件可判 —— 造不出违规样例就做不了门禁(与 C-06/C-07/C-08 同族,编排层行为)。散文落 mm-gsd-loop/SKILL.md「评审员按方向固定」与 mm-gsd-discuss/SKILL.md「动作授权边界」;若未来宿主 hook 能记录子代理 task_id 世系与会话写盘计数,再升 R。",
+      "evidence": "skills/mm-gsd-loop/SKILL.md;skills/mm-gsd-discuss/SKILL.md (I-036/I-037,2026-12-05)"
     }
   ]
 }

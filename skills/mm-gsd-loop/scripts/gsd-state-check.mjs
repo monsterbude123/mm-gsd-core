@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { mmGsdVersion } from "../references/version.mjs";
 import { out } from "../references/line-out.mjs";
+import { installCrashGuard } from "../references/crash-guard.mjs";
 import { fileURLToPath } from "node:url";
 
 // reopened = 已交付 phase 开了点修 R 票(D-09):重验 passed 后回 shipped;STATE 不许说谎,声明要与推导一致
@@ -67,6 +68,11 @@ process.on("exit", (code) => {
     appendFileSync(TELEMETRY_PATH, JSON.stringify({ ...runRec, exit: code, duration_ms: Date.now() - runRec.t0 }) + "\n");
   } catch {}   // 遥测失败绝不阻断流程
 });
+
+// ---- 崩溃兜底(I-039,#48):实现住 references/crash-guard.mjs(installCrashGuard),这里只接线 ----
+// --quiet + 崩溃曾以退出 0 放行(实测 #48),phase「崩着过了门」。兜底把未捕获异常转 exit 1,
+// 原因进遥测(回调引用下方 err → runRec.errors,exit 钩子收尾 —— 回调只在崩溃时执行,届时 err 已初始化)。
+installCrashGuard({ err: (m, f) => err(m, f), out, argv: process.argv, tag: MODE });
 
 const errors = [];
 const warnings = [];

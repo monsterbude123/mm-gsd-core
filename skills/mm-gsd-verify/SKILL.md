@@ -81,7 +81,7 @@ PLAN 每张票在这里都要拿到 verdict —— **不看 SUMMARY 自述**,自
 
 ## 输出
 
-VERIFICATION 落 `.planning/<NN>-VERIFICATION.md`(本地不入库):truths 表(四态+证据)、工件三层、数据流、抽查、REQ 覆盖、gap 清单、人工项清单。只认证据,不认自述。**status 三个合法值**(检查器按此判定):`passed`(全部 VERIFIED 且人工区空 → 可进 ship,但**不是终态**)/ `gaps_found`(gap 清单非空 → 回 exec,预算 2 轮)/ `human_needed`(代码侧无缺口但人工项非空 → 等人,清空前不得改 passed)。
+VERIFICATION 落 `.planning/<NN>-VERIFICATION.md`(本地不入库):truths 表(四态+证据)、工件三层、数据流、抽查、REQ 覆盖、gap 清单、人工项清单。只认证据,不认自述。**status 三个合法值**(检查器按此判定):`passed`(全部 VERIFIED 且人工区空 → 可进 ship,但**不是终态**)/ `gaps_found`(gap 清单非空 → 回 exec,预算 2 轮)/ `human_needed`(代码侧无缺口但人工项非空 → 等人,清空前不得改 passed)。**两张表与阶段判据的连线**(检查器判定,I-038/040/041):REQ 表有 ✗ FAILED 时 status 不得写 passed(gap 改判 Deferred 要把 REQ 行改成 DEFERRED 并留依据,FAILED 悬空=判据退出追踪);PLAN 票 frontmatter 声明 `criteria: S<N>` 的阶段,truths 表必须给该阶段判据一行判定(引用 S<N>);人工项内容等于某条阶段判据时不得挂人工区(那没做,不是机器验不了)——做成可验证的或登记 gap。
 
 **`passed` 只推出 `completed`,不推出 `shipped`。** 验证回答"做出来的东西对不对",不回答"到用户手里没有"。合并/发布/文档同步归 ship 步,凭据是 `<NN>-MM-SHIP.md`(模板 mm-gsd-loop/templates/ship.md)。**不要代劳 ship**(没有交付上下文),也**不要在 passed 之后宣布 phase 完成**——那是循环断在半路。
 

@@ -237,10 +237,33 @@ export async function stateContracts(x) {
   }
   if (artifactInfo.verification) {
     const vfm = frontmatter(J(artifactInfo.verification));
-    if (!vfm?.status) err(`${artifactInfo.verification}: 缺 status(须为 ${VERIF_STATUSES.join("|")})`, "补 frontmatter");
+    // frontmatter 解析失败(parseFrontmatterRaw 无 ---...--- 块 → null)≠「缺 status 字段」:
+    // null 解引用会崩成 TypeError(I-039,#48 实测),崩了编排层还当通过。缺块给 err 级可读诊断。
+    if (vfm === null) err(`${artifactInfo.verification}: 缺 frontmatter 块(文件开头须有 --- ... --- 包住的 status 等字段)`, `在文件最顶上补:\n---\nstatus: passed(或 gaps_found / human_needed)\n---`);
+    else if (!vfm?.status) err(`${artifactInfo.verification}: 缺 status(须为 ${VERIF_STATUSES.join("|")})`, "补 frontmatter");
     else if (!VERIF_STATUSES.includes(vfm.status)) err(`${artifactInfo.verification}: status 非法值 "${vfm.status}"`, `改为 ${VERIF_STATUSES.join(" 或 ")}`);
-    // status 合法 ≠ 报告诚实。这条闸拦的是「正文 4 条 FAILED、frontmatter 却写 passed」
-    for (const i of validateVerification(readFileSync(J(artifactInfo.verification), "utf8"), vfm.status)) i.level === "warn" ? warn(`${artifactInfo.verification}: ${i.message}`, i.fix) : err(`${artifactInfo.verification}: ${i.message}`, i.fix);
+    else {
+      const vText = readFileSync(J(artifactInfo.verification), "utf8");
+      // status 合法 ≠ 报告诚实。这条闸拦的是「正文 4 条 FAILED、frontmatter 却写 passed」
+      for (const i of validateVerification(vText, vfm.status)) i.level === "warn" ? warn(`${artifactInfo.verification}: ${i.message}`, i.fix) : err(`${artifactInfo.verification}: ${i.message}`, i.fix);
+      // 阶段判据连线(I-038/I-040/I-041,#46/#47/#49):票面 criteria 声明 ↔ VERIFICATION 判定行、
+      // 人工项 criteria 不得逃逸、REQ verdict FAILED 红线。
+      // REQ 红线无条件判(passed 报告的 REQ 表有 FAILED 就是假绿,与有没有阶段表无关);
+      // criteria 连线只在有 criteria 声明的 phase 判(无声明零输出,历史豁免)。
+      const { validateCriteriaWiring } = await import("../references/verification-gates.mjs");
+      const planCriteria = artifactInfo.plans
+        .map((pf) => ({ pf, fm: frontmatter(J(pf)) }))
+        .filter(({ fm }) => String(fm?.criteria ?? "").trim() !== "")
+        .map(({ pf, fm }) => ({ plan: pf.replace(/-PLAN\.md$/, ""), stages: String(fm.criteria).split(/[,\s]+/).map((s) => Number(String(s).replace(/^S/i, ""))).filter(Number.isFinite) }))
+        .filter((x) => x.stages.length);
+      if (planCriteria.length) {
+        const seqM = artifactInfo.context ? (() => { try { return readFileSync(J(artifactInfo.context), "utf8").match(/<sequencing>([\s\S]*?)<\/sequencing>/i); } catch { return null; } })() : null;
+        var wiring = validateCriteriaWiring(vText, vfm.status, { planCriteria, sequencingText: seqM ? seqM[1] : null });
+      } else {
+        var wiring = validateCriteriaWiring(vText, vfm.status, {}); // 只跑 REQ 红线
+      }
+      for (const i of wiring) i.level === "warn" ? warn(`${artifactInfo.verification}: ${i.message}`, i.fix) : err(`${artifactInfo.verification}: ${i.message}`, i.fix);
+    }
   }
   // D-04 要求漂移门管四类工件,--plan 那条只管 PLAN;验收/交付两份在这里补上
   if (artifactInfo.context) {

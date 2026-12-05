@@ -2,7 +2,7 @@
 // 为什么必须有:GitHub #6/#7/#8 三条都是"门禁看起来在跑、实际判错"(VAGUE_FILE 的 N\/A 无左右断言 /
 // depends_on 只认半角括号 / derived 只判 SHIP 文件存在不读 status)—— 不是崩溃,是安静地给错答案。
 
-import { validateVerification } from "./verification-gates.mjs";
+import { validateVerification, validateCriteriaWiring } from "./verification-gates.mjs";
 import { VAGUE_FILE, DEP_RE } from "./state-derive.mjs";   // REQ-69:被测正则 import 唯一定义,不再吃主脚本注入
 import { mmGsdVersion, splitByVersion } from "./version.mjs";
 import { runContractCases } from "./selftest-contracts.mjs";
@@ -21,8 +21,8 @@ import { fileURLToPath } from "node:url";
 const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
 
 /** 跑一遍自测,返回失败条数 */
-// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言;ISSUE-009 +5 人工项中文标题孪生;I-031/032/033/034 +19 hook 覆盖单源断言;I-029 +7(I-029① 缺节红样例 3 条 + I-029② stage/commit 假成功 4 条);I-035 +8 deferred 认领未摘除 F17 断言):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
-const SELFTEST_CASES_TOTAL = 655;
+// 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言;ISSUE-009 +5 人工项中文标题孪生;I-031/032/033/034 +19 hook 覆盖单源断言;I-029 +7(I-029① 缺节红样例 3 条 + I-029② stage/commit 假成功 4 条);I-035 +8 deferred 认领未摘除 F17 断言;I-038/040/041 +10 阶段判据连线门孪生;I-039 +3 缺 frontmatter 端到端):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
+const SELFTEST_CASES_TOTAL = 668;
 
 export function runSelfTest(splitDeps) {
   const { eq, eqN, eqArr, st } = mkAssert();
@@ -72,6 +72,27 @@ export function runSelfTest(splitDeps) {
   const x = { CHECKER, vt };
   { // phase 30 T2:本段搬入 runContractCases(见 runContractCases 所在模块);顺序保持,总数不变
     runContractCases(t, x);
+  }
+  { // I-038/I-040/I-041(#46/#47/#49,2026-12-05):阶段判据连线门 validateCriteriaWiring 的
+    // 红绿孪生 —— 同一事故(open-ai-canvas phase 01 判据逃逸)三个侧面的最小复现。
+    // 与 vt 同法:文档形状逐字贴近模板;REQ 红线无 criteria 声明也判(接线端无条件跑)。
+    const vw = (text, status, opts) => validateCriteriaWiring(text, status, opts).filter((i) => i.level !== "warn").length;
+    const SEQ = "<sequencing>\n| 阶段 | 内容 | 票 | 顺序依据 | 完成判据 | 可并行 |\n|---|---|---|---|---|---|\n| S13 | 协作 | 01-01 | 依赖 | 两 Agent 协作完成任务 | 否 |\n</sequencing>";
+    const REQ_OK = "## REQ 覆盖\n\n| REQ | Verdict | 证据 |\n|---|---|---|\n| REQ-7 | VERIFIED | T1 |\n";
+    // ① REQ 红线(#47):REQ 表 FAILED + passed = 假绿(无 criteria 声明的 phase 也判)
+    eqN(vw("## REQ 覆盖\n\n| REQ | Verdict | 证据 |\n|---|---|---|\n| REQ-7 | ✗ FAILED | 未做 |\n", "passed", {}), 1, "REQ 表 ✗ FAILED 却写 passed 应判红(I-040 红样例)");
+    eqN(vw(REQ_OK, "passed", {}), 0, "REQ 表全 VERIFIED 不误伤");
+    eqN(vw("## REQ 覆盖\n\n| REQ | Verdict | 证据 |\n|---|---|---|\n| REQ-7 | ✗ FAILED | 未做 |\n", "gaps_found", {}), 0, "status=gaps_found 时 REQ FAILED 不拦(本就承认有缺口)");
+    // ② 票面 criteria ↔ VERIFICATION 引用(#46)
+    eqN(vw(REQ_OK, "passed", { planCriteria: [{ plan: "01-01", stages: [13] }], sequencingText: SEQ }), 1, "criteria 声明 S13 但 VERIFICATION 无引用应判红(I-041 红样例)");
+    eqN(vw("T1 证明 S13 判据达成\n\n" + REQ_OK, "passed", { planCriteria: [{ plan: "01-01", stages: [13] }], sequencingText: SEQ }), 0, "正文引用 S13 且 REQ 全绿不误伤");
+    eqN(vw(REQ_OK, "passed", { planCriteria: [{ plan: "01-01", stages: [13] }], sequencingText: null }), 1, "criteria 声明但 CONTEXT 无 <sequencing>:报「引用不存在的阶段序」一条(引用判定无从谈起,不再叠加)");
+    eqN(vw(REQ_OK, "passed", { planCriteria: [{ plan: "01-01", stages: [99] }], sequencingText: SEQ }), 1, "criteria 引用阶段表没有的 S99 应判红(阶段号写错)");
+    // ③ 人工项逃逸口(#49):人工项 criteria 无票认领 = 未完成的工作挂账
+    const HUMAN_LINE = "## Human Verification Required(机器验不了,恒发不省略)\n\n- [ ] 端到端走查 criteria: S8\n";
+    eqN(vw(HUMAN_LINE, "human_needed", { planCriteria: [], sequencingText: SEQ }), 1, "人工项引用 S8 无票认领应判红(I-038 红样例)");
+    eqN(vw("## Human Verification Required(机器验不了,恒发不省略)\n\n- [ ] 端到端走查 criteria: S13\n", "human_needed", { planCriteria: [{ plan: "01-01", stages: [13] }], sequencingText: SEQ }), 0, "人工项引用的 S13 已有票认领不误伤(人工确认仍可兜尾)");
+    eqN(vw(HUMAN_LINE.replace("criteria: S8", "纯视觉走查"), "human_needed", { planCriteria: [], sequencingText: SEQ }), 0, "普通人工项(无 criteria)不误伤 —— human_needed 本职不变");
   }
   { // phase 30 T2:本段搬入 runPlanGateCases(见 runPlanGateCases 所在模块);顺序保持,总数不变
     runPlanGateCases(t, x);

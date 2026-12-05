@@ -186,4 +186,22 @@ export function runIntegrationCases(t) {
     eqN(/(^|\n)summary:/.test(shipTpl), true, "SHIP 模板含 summary 一句话结论占位");
     eqN(stateTpl.includes("L0/L1/L2 索引地图"), true, "STATE 模板含 L0/L1/L2 索引地图注记");
   }
+  // ---- I-039(#48):VERIFICATION 缺 frontmatter → 可读诊断 + 非零退出(含 --quiet),不崩成静默 ----
+  //      事故原形:null frontmatter 解引用 TypeError;--quiet 下 Node 报错走 stderr、退出码被吞,phase「崩着过了门」。
+  {
+    const runCk = (d, args) => { let out = "", code = 0;
+      try { out = execFileSync(process.execPath, [CHECKER, ...args], { cwd: d, encoding: "utf8", stdio: "pipe" }); }
+      catch (e) { code = e.status ?? 1; out = String(e.stdout || "") + String(e.stderr || ""); }
+      return { out, code }; };
+    const d = mkdtempSync(join(tmpdir(), "mm-gsd-vfm-"));
+    mkdirSync(join(d, ".planning"), { recursive: true });
+    writeFileSync(join(d, ".planning", "STATE.md"), '---\nstatus: verifying\nactive_phase: "01"\n---\n');
+    writeFileSync(join(d, ".planning", "01-VERIFICATION.md"), "无 frontmatter 块的正文\n");
+    let r = runCk(d, []);
+    eqN(r.out.includes("缺 frontmatter 块") && !r.out.includes("TypeError"), true, "缺 frontmatter 给可读诊断,不再 TypeError(#48 红样例)");
+    eqN(r.code !== 0, true, "缺 frontmatter 以非零退出阻断");
+    r = runCk(d, ["--quiet"]);
+    eqN(r.code !== 0, true, "--quiet 下缺 frontmatter 仍非零退出(崩溃不允许吞成 0)");
+    rmSync(d, { recursive: true, force: true });
+  }
 }

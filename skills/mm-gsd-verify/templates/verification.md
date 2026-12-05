@@ -40,6 +40,10 @@ score: 4/6
 
 ## Requirements Coverage
 
+<!-- verdict 封闭词表:VERIFIED / FAILED / ORPHANED / DEFERRED。gap 改判 Deferred 时,
+     REQ 行必须从 ✗ FAILED 改为 DEFERRED 并在证据列写明改判依据(引用 CONTEXT deferred 编号);
+     ✗ FAILED 悬空 + status: passed 会被门禁判红 —— FAILED 悬空 = 判据退出追踪。 -->
+
 | REQ | Verdict | 证据 |
 |---|---|---|
 | REQ-3 | VERIFIED | T1 |
@@ -66,6 +70,9 @@ score: 4/6
 
 ## Human Verification Required(机器验不了,恒发不省略)
 
+<!-- 人工项只兜「机器验不了」,不兜「没做」。内容等于某条阶段完成判据时不得挂这里:
+     做成可验证的(PLAN 票 frontmatter criteria: S<N>,verify 证明它),或登记 gap。
+     纯人工确认兜尾(判据已由票实现、只差人眼过一遍)可加尾注 criteria: S<N> —— 门禁核对该阶段有票认领。 -->
 - [ ] 视觉:导出按钮 hover 态 —— 期望:<>;怎么算过:<>
 - [ ] 端到端:真实浏览器下载流程 —— 期望:<>
 ```
@@ -74,3 +81,4 @@ score: 4/6
 - 每条结论附 file:line 或命令输出;占位文本("TBD"/"待补")= 报告未完成。
 - 债务标记(TBD/FIXME/XXX 且无 issue 引用)→ 阻断级发现进 Gaps。
 - 写完自检:frontmatter status 与正文结论一致(人工区非空 → 只能 human_needed)。
+- PLAN 票 frontmatter 有 criteria: S<N> 时:truths 表给该阶段判据一行判定(描述或证据列引用 S<N>);判不了 → 如实 gaps_found,别用 passed 盖。

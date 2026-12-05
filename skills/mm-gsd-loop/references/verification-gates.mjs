@@ -114,6 +114,103 @@ export function validateVerification(text, status) {
   return out;
 }
 
+/* ================= 阶段判据连线(I-038/I-040/I-041,#46/#47/#49 同簇,2026-12-05) =================
+ *
+ * 同一起事故(open-ai-canvas phase 01)的三个侧面:10 票全绿 → phase 被报告完成 →
+ * 复查发现 CONTEXT 阶段表 S8/S13 完成判据未达成 —— 期间 MVP 判据以「人工项」形式挂账(#49)、
+ * gap 改判 Deferred 后 REQ 表留 ✗ FAILED 且无人追踪(#47)、票面 verify 与阶段判据零连线(#46)。
+ * 根因是同一句话:<sequencing> 阶段表的「完成判据」列是纯散文,没有任何门问「它达成了没」。
+ *
+ * 三个机器可判的对账形状(全部只判连线存在性,不判散文语义 —— 判「证明」是判断题,门会永远红):
+ *  ① #46 票面 criteria 声明:PLAN frontmatter 写 criteria: S13(逗号分隔多值)→ VERIFICATION
+ *     正文必须出现对该阶段号的引用(S13);否则票说自己对阶段判据负责,验收里却没人提它。
+ *  ② #49 人工项不得成为判据逃逸口:人工项条目带 criteria: S8 → 该阶段必须被某张票的
+ *     criteria 认领;没人认领时人工项就是一条未做的工作 → 必须登记 gap 或开新票,
+ *     挂进「机器验不了」清单不算闭环(human_needed 只兜「机器验不了」,不兜「没做」)。
+ *  ③ #47 REQ verdict 红线:REQ 表存在 ✗ FAILED 行时 status 不得 passed(与 truth 表
+ *     同判据 —— 正文 4 条 FAILED 写 passed 的洞在 REQ 表上同样存在);gap 改判 Deferred
+ *     后 REQ 行必须从 FAILED 改为 DEFERRED 并留依据,FAILED 行悬空 = 判据退出追踪。
+ */
+
+/** 阶段号引用:S13 / S8(词边界防 S1 误匹配 S13) */
+const STAGE_REF = /\bS(\d+)\b/g;
+
+/** 人工项清单里的条目原文(与 humanItems 同标题判定、同条目形状,但要原文不是计数) */
+function humanItemLines(text) {
+  const m = text.match(/^#{2,4}\s*[^\n]*(?:\bHuman\s+Verification\b|人工验证|人工确认|人工项)[^\n]*$/im);
+  if (!m) return [];
+  const rest = text.slice(m.index + m[0].length);
+  const next = rest.search(/\n#{2,4}\s/);
+  return (next < 0 ? rest : rest.slice(0, next))
+    .split(/\r?\n/)
+    .filter((l) => /^\s*(?!\*\*)[-*]\s*(?:\[[ xX]?\])?\s*\S/.test(l) && l.replace(/<[^>]*>/g, "").replace(/[\s:：—。，,]/g, "").length >= 4);
+}
+
+/** REQ verdict 表的判定列(第 2 格):只认 | REQ-x | VERDICT | ... 形状 */
+function reqVerdicts(text) {
+  const rows = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t.startsWith("|")) continue;
+    const cells = t.split("|").slice(1, -1).map((s) => s.trim());
+    if (!/^REQ-[\w.-]+$/i.test(cells[0] ?? "")) continue;
+    if (/^(verdict|判定)$/i.test(cells[1] ?? "") || /^:?-{2,}:?$/.test(cells[1] ?? "")) continue;
+    rows.push({ req: cells[0], verdict: cells[1] ?? "" });
+  }
+  return rows;
+}
+
+/**
+ * 阶段判据连线闸。planCriteria: [{plan: "01-09", stages: [13, 8]}](PLAN frontmatter 的
+ * criteria 声明);sequencingText: CONTEXT <sequencing> 节原文(没有 → 该 phase 无阶段表,
+ * criteria 声明本身判红:引用了不存在的阶段序)。
+ * 返回 [{message, fix, level}]。
+ */
+export function validateCriteriaWiring(text, status, { planCriteria = [], sequencingText = null } = {}) {
+  const out = [];
+  const add = (m, fix, level = "err") => out.push({ message: m, fix, level });
+
+  // ③ REQ verdict 红线(#47):正文 truth 表有 FAILED 已拦,REQ 表是第二张脸 —— 同病同判。
+  if (status === "passed") {
+    const failed = reqVerdicts(text).filter((r) => /✗|FAILED|❌/i.test(r.verdict));
+    if (failed.length)
+      add(`REQ 表有 ${failed.length} 行 ✗ FAILED(${failed.map((r) => r.req).join(", ")}),却写 status: passed`, "有 FAILED 就是 gaps_found;gap 改判 Deferred 必须把 REQ 行改为 DEFERRED 并留依据(改判记录),FAILED 悬空 = 判据退出追踪");
+  }
+
+  // 阶段号引用面:VERIFICATION 正文里出现过的 S 值(truths 表/证据列/人工项都算 —— 引用了就算对过账)
+  const citedStages = new Set();
+  for (const m of text.matchAll(STAGE_REF)) citedStages.add(Number(m[1]));
+
+  for (const pc of planCriteria) {
+    if (!sequencingText) {
+      add(`PLAN ${pc.plan} frontmatter 声明 criteria: ${pc.stages.map((s) => "S" + s).join(",")},但 CONTEXT 无 <sequencing> 阶段表`, "先在 CONTEXT 补 <sequencing>(≥3 票必须填),或删掉 criteria 声明 —— 引用不存在的阶段序=对空判据负责");
+      continue;
+    }
+    for (const st of pc.stages) {
+      const rowRe = new RegExp(`^\\|\\s*S${st}\\s*\\|`, "m");
+      if (!rowRe.test(sequencingText)) {
+        add(`PLAN ${pc.plan} criteria 声明 S${st},但 <sequencing> 阶段表没有 S${st} 行`, "阶段号写错或阶段表缺行 —— criteria 引用的阶段必须真实存在");
+        continue;
+      }
+      if (!citedStages.has(st))
+        add(`PLAN ${pc.plan} 认领阶段 S${st} 的完成判据,但 VERIFICATION 正文没有引用 S${st}`, "票面 verify 要证明该阶段判据:VERIFICATION 的 truths 表给该判据一行判定(truth 描述或证据列引用 S" + st + "),做不到就如实 gaps_found");
+    }
+  }
+
+  // ② 人工项逃逸口(#49):人工项声明 criteria → 必须有票认领该阶段
+  for (const line of humanItemLines(text)) {
+    const hm = line.match(/criteria:\s*S?(\d+)/i);
+    if (!hm) continue;
+    const st = Number(hm[1]);
+    const claimed = planCriteria.some((pc) => pc.stages.includes(st));
+    if (!claimed)
+      add(`人工项引用 criteria: S${st},但没有任何 PLAN 票认领该阶段 —— 这是未完成的工作,不是「机器验不了」`, "该判据要么开新票(PLAN criteria: S" + st + ")做成可验证的,要么登记 gap;挂进人工项清单不闭环(human_needed 只兜机器验不了,不兜没做)");
+    else if (!citedStages.has(st))
+      add(`人工项引用 criteria: S${st},票已认领但 VERIFICATION 正文没有 S${st} 判定行`, "该阶段判据在验收报告里给一行判定;判定不了就保持 human_needed 并在 gap 里写清缺什么");
+  }
+  return out;
+}
+
 /* ================= 计划的可信度:票站在什么前提上(phase 09 D-07) =================
  *
  * 为什么放这里:本模块管「工件说的话可不可信」—— 验收结论件说「做到了」,要问可不可信;
