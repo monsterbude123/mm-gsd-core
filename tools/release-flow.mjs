@@ -294,10 +294,19 @@ export function makeReleaseFlow({ log, ok, bad, warn, head, C, health, exec = ex
     async promote(args) {
       head("promote —— 把已发布版本晋级到正式通道(latest)");
       const version = args.find((a) => /^\d+\.\d+\.\d+/.test(a));
-      const really = args.includes("--execute") || args.includes("--yes");
+      const dryRun = args.includes("--dry-run");
+      const really = (args.includes("--execute") || args.includes("--yes")) && !dryRun;
+      const force = args.includes("--force");
       const channel = args.includes("--channel") ? "next" : "latest";
-      const junk = args.filter((a) => !["--dry-run", "--execute", "--yes", "--channel"].includes(a) && !/^\d+\.\d+\.\d+/.test(a));
-      if (junk.length) { bad("不认识的参数:" + junk.join(" ") + "\n      合法:<版本> [--execute] [--channel]"); return 1; }
+      const junk = args.filter((a) => !["--dry-run", "--execute", "--yes", "--force", "--channel"].includes(a) && !/^\d+\.\d+\.\d+/.test(a));
+      if (junk.length) { bad("不认识的参数:" + junk.join(" ") + "\n      合法:<版本> [--execute] [--channel] [--dry-run] [--force]"); return 1; }
+      // D-01(对抗审批实测):--dry-run 与 --execute 同传时,旧写法里 --dry-run 被白名单收下却
+      // 从不读它 —— 于是「--execute --dry-run」照样真发 registry。演练旗标必须真生效:
+      // 显式 --dry-run 时强制走演练,且与 --execute 同传是自相矛盾的指令(报错,不猜哪个赢)。
+      if (dryRun && (args.includes("--execute") || args.includes("--yes"))) {
+        bad("--dry-run 与 --execute 不能同传 —— 一个说演练一个说真跑,工具不替你猜;去掉 --execute 即演练");
+        return 1;
+      }
       if (!version) { bad("用法:mmc promote <版本> [--execute] [--channel]"); return 1; }
       const pkg = readJSON(join(ROOT, "package.json"), {});
       const spec = pkg.name + "@" + version;
@@ -313,6 +322,17 @@ export function makeReleaseFlow({ log, ok, bad, warn, head, C, health, exec = ex
       if (live.ok && live.tags[channel] && compareVersions(version, live.tags[channel]) < 0) {
         bad(`${version} 比当前 ${channel}(${live.tags[channel]})旧 —— 晋级会让通道往回退`);
         return 1;
+      }
+      // D-02(对抗审批实测):读不到当前标签时,旧写法整条护栏短路(短路在 live.ok 为假时),
+      // 于是「核对失败」静默变成「放行」—— 0.0.1 也能把 latest 往回退。核对失败不等于许可:
+      // 真跑分支 fail-closed,除非显式 --force(人要的正是「核不到也发」时才写它)。
+      if (!live.ok) {
+        if (!force) {
+          bad(`读不到 npm 当前标签(${live.error || "registry 不可达"})—— 核对「${channel} 不会往回退」失败,不发`);
+          log(`    ${C.d}离线时可显式加 --force 跳过这道核对(那时通道可能往回退,自己判断)${C.x}`);
+          return 1;
+        }
+        warn(`读不到 npm 当前标签(${live.error || "registry 不可达"})—— 按 --force 放行,${channel} 可能往回退`);
       }
       try {
         exec("npm.cmd", ["dist-tag", "add", spec, channel], { encoding: "utf8", shell: true, stdio: "pipe" });

@@ -654,6 +654,36 @@ export async function checkChannelSafety(report) {
     if (!tagged) { report.fail("promote --execute 没有发出 dist-tag add —— 晋级路径断了"); return false; }
     if (real !== 0) { report.fail(`promote --execute 返回 ${real}(应为 0)`); return false; }
     report.pass("promote --execute 才会真的改标签(" + tagged.slice(2).join(" ") + ")");
+    // D-01(对抗审批实测):--dry-run 曾被白名单收下却从不读 —— 「--execute --dry-run」照样真发 registry。
+    // 演练旗标必须真生效:同传 --execute 是自相矛盾的指令(报错,不猜哪个赢)。
+    {
+      const c2 = [];
+      const f2 = makeReleaseFlow({
+        log: () => {}, ok: () => {}, bad: () => {}, warn: () => {}, head: () => {},
+        C: { d: "", x: "" }, health: async () => 0,
+        exec: (cmd, args) => { c2.push([cmd, ...(args ?? [])]); return ""; },
+        readTags: () => fakeTags,
+      });
+      const rc = await f2.promote(["9.9.9", "--execute", "--dry-run"]);
+      if (c2.length) { report.fail(`promote --execute --dry-run 竟然真的改了 registry(${JSON.stringify(c2[0])})—— 演练旗标必须真生效(D-01)`); return false; }
+      if (rc === 0) { report.fail("promote --execute --dry-run 返回 0 —— 自相矛盾的指令应报错,不猜哪个赢(D-01)"); return false; }
+      report.pass("promote --dry-run 是真旗标:与 --execute 同传报错,且一次 registry 都不碰(D-01)");
+    }
+    // D-02(对抗审批实测):读不到当前标签时护栏 fail-open —— 0.0.1 也能把 latest 往回退。
+    // 核对失败 ≠ 许可:真跑分支 fail-closed,除非显式 --force。
+    {
+      const c3 = [];
+      const f3 = makeReleaseFlow({
+        log: () => {}, ok: () => {}, bad: () => {}, warn: () => {}, head: () => {},
+        C: { d: "", x: "" }, health: async () => 0,
+        exec: (cmd, args) => { c3.push([cmd, ...(args ?? [])]); return ""; },
+        readTags: () => ({ ok: false, tags: {}, error: "ENOTFOUND registry" }),
+      });
+      const rc = await f3.promote(["0.0.1", "--execute"]);
+      if (c3.length) { report.fail(`离线时 promote --execute 竟真发了(${JSON.stringify(c3[0])})—— 核对失败必须 fail-closed(D-02)`); return false; }
+      if (rc === 0) { report.fail("离线时 promote --execute 返回 0 —— 读不到标签就不该放行(D-02)"); return false; }
+      report.pass("promote 读不到当前标签时 fail-closed:离线不改 registry(D-02)");
+    }
     // 发版:publish 必须钉 next。少了它,npm 默认落 latest —— 正式通道被顺手带走。
     const pub = publishArgs();
     const tagAt = pub.indexOf("--tag");
@@ -663,6 +693,125 @@ export async function checkChannelSafety(report) {
     }
     report.pass("发版只落 next 通道,latest 不动(publish " + pub.join(" ") + ")");
     return true;
+}
+
+// R-36:预审派活必须有界 —— 开放式「核实所有 load-bearing facts」不会收敛。
+//
+// 病(2026-12-06 使用方报修 GitHub #50 实测):用 mm-gsd-plan-reviewer 冷上下文子代理预审
+// 一个 phase 的 12 张 PLAN,子代理连开 8 轮「再核实一批」—— 每轮只消费 3~4 项、范围由它
+// 自己往上扩,措辞逐轮微调却永不收敛:累计 168 次工具调用 / 21.8M token / 75 分钟。
+// 结果质量是好的(发现全部经得起复核),但**成本形态不可接受**,且过程不会自己停。
+//
+// 治法是给派活加三样约束(全在 REVIEW_PROMPT 里,判据同源):
+//   ① 条目上限(每票 N 条 / 全 phase M 条)—— 开放式任务必须变有界;
+//   ② 未核实项出口 —— 核不完的列清单交回,不许自行补读去扩范围;
+//   ③ 核验分工 —— 事实类断言先机械取证成批核,只有取舍与语义题交子代理。
+//
+// 判据是**结构事实**:plan-ready.mjs 必须导出 REVIEW_ITEM_CAP 且两个上限都是正整数;
+// REVIEW_PROMPT 必须真的用这个常量插值出上限句(不许在提示词里另写一份数字 ——
+// 双载体必然漂移,T-20);并且必须含「未核实项」与「机械取证」两个出口标记。
+//
+// 为什么这条能挡住复发:子代理失控的触发条件是「派活里没有上限与出口」。
+// 上游任何改动把这三样摘掉(改写提示词、重排模板),本门当场判红 ——
+// 靠人记住「别把上限删了」是散文,散文会被下一次顺手改掉。
+export function checkReviewBounded(report) {
+    const src = readFileSync(R("skills", "mm-gsd-loop", "references", "plan-ready.mjs"), "utf8");
+    let pass = true;
+    // ① 上限常量:必须是两个正整数(0 或负数 = 没上限 = 开放式)
+    const capMatch = src.match(/export const REVIEW_ITEM_CAP = \{([^}]*)\}/);
+    if (!capMatch) {
+        report.fail("plan-ready.mjs 没有导出 REVIEW_ITEM_CAP —— 预审派活没有条目上限,开放式核验任务不会收敛(I-042)");
+        pass = false;
+    } else {
+        const nums = [...capMatch[1].matchAll(/:\s*(\d+)/g)].map((m) => Number(m[1]));
+        if (nums.length !== 2 || nums.some((n) => !Number.isInteger(n) || n < 1)) {
+            report.fail(`REVIEW_ITEM_CAP 的上限不是两个正整数(${nums.join("/") || "读不到"})—— 上限必须是 ≥1 的整数,否则等于没上限(I-042)`);
+            pass = false;
+        }
+    }
+    // ② 提示词里的上限句必须由常量插值(不许硬编码第二份数字)
+    if (!/REVIEW_ITEM_CAP\.perTicket/.test(src) || !/REVIEW_ITEM_CAP\.perPhase/.test(src)) {
+        report.fail("REVIEW_PROMPT 的上限句没由 REVIEW_ITEM_CAP 插值 —— 提示词与常量成了双载体,数字必然漂(I-042/T-20)");
+        pass = false;
+    }
+    // ③ 两个出口标记:未核实项 + 机械取证分工
+    for (const mark of ["未核实项", "机械取证"]) {
+        if (!src.includes(mark)) {
+            report.fail(`REVIEW_PROMPT 丢了「${mark}」—— ${mark === "未核实项" ? "核不完的条目没有出口,子代理只能自己往上扩范围" : "事实类断言仍由子代理逐条读文件核(实测 2000 倍成本差)"}(I-042)`);
+            pass = false;
+        }
+    }
+    if (pass) report.pass("预审派活有界:条目上限由单一常量插值 + 未核实项出口 + 机械取证分工在位");
+    return pass;
+}
+
+// R-35:门禁自测依赖的仓内夹具必须入库 —— 干净克隆跑门禁不许崩。
+//
+// 病(2026-12-06 对抗审批实测):`.gitignore` 里的 `.planning/`(不带斜杠)**匹配任意层级**同名目录,
+// 于是 skills/mm-gsd-loop/references/plan-review-fixtures/baseline/.planning/ 整目录被忽略;
+// 而 plan-review-gate.mjs 的 --selfcheck 要读它的 28-CONTEXT.md 与 REQUIREMENTS.md。
+// 后果:npm 包侥幸没事(files 白名单优先),但**任何 git clone 的用户拿到的是崩的门禁**
+// (ENOENT 崩在 plan-review-gate.mjs:899)。仓内当时无人看守 —— 目录被 ignore 了,
+// 「文件不在索引里」这件事没人查。
+//
+// 为什么这条门禁不是 R-34 的反面就够了:R-34 判「运行期目录不许入库」(不许多的),
+// 本条判「门禁依赖的仓内路径必须入库」(不许少的)。两个方向都要查,缺一个就有一族假绿。
+//
+// 判据(可机判):对每个「门禁自测依赖的仓内路径」,git ls-files 必须能查到它
+// (在索引里 = 会随 clone 到达用户机器)。查不到 ⇒ 判红并指名缺哪个。
+export function checkFixtureTracked(report) {
+    // 依赖清单:每项 = 门禁自测要读的仓内路径(相对仓库根)。
+    // 新增门禁夹具时往这里加一行 —— 漏加的后果是那个夹具又走 gitignore 消失(本条自己判不出「漏加」,
+    // 所以清单必须随夹具一起改,这是它的已知边界,写在这里免得下次忘了)。
+    const REQUIRED = [
+        "skills/mm-gsd-loop/references/plan-review-fixtures/baseline/.planning/REQUIREMENTS.md",
+        "skills/mm-gsd-loop/references/plan-review-fixtures/baseline/.planning/28-CONTEXT.md",
+    ];
+    let pass = true;
+    for (const rel of REQUIRED) {
+        const abs = R(rel);
+        if (!existsSync(abs)) {
+            report.fail(`门禁夹具不存在:${rel} —— 夹具被删了(索引里有也没用),判红`);
+            pass = false;
+            continue;
+        }
+        let tracked = "";
+        try {
+            tracked = execFileSync("git", ["ls-files", "--", rel], { cwd: ROOT, stdio: [null, "pipe", "pipe"] }).toString().trim();
+        } catch (e) {
+            report.fail(`门禁夹具 ${rel} 的 git ls-files 跑不了(${e.message})—— 门禁无法自证,判红(fail-closed)`);
+            pass = false;
+            continue;
+        }
+        if (!tracked) {
+            report.fail(`门禁夹具 ${rel} 不在 git 索引里 —— 干净克隆跑门禁会 ENOENT 崩(gitignore 排掉它了?加 ! 例外或改名)`);
+            pass = false;
+        }
+    }
+    if (pass) report.pass(`门禁自测依赖的仓内夹具全部入库(${REQUIRED.length} 项,干净克隆可跑)`);
+    // 索引这一层不够:下一次有人把 .gitignore 的规则改回去(不带斜杠的 `.planning/` 匹配任意层级),
+    // 夹具会当场从「已跟踪」变成「新文件被忽略」—— 而已跟踪文件在索引里,查 ls-files 仍查得到。
+    // 判据必须是「gitignore 现在会不会排掉它」:git check-ignore 对已跟踪文件不生效,
+    // 所以用一个**未跟踪的同目录探针**来问 —— 探针被忽略 ⇒ 该目录下的新文件也会被忽略 ⇒ 下次 clone 时夹具缺失。
+    // check-ignore:命中退出 0(被忽略),不命中退出 1(不被忽略)。
+    const probe = "skills/mm-gsd-loop/references/plan-review-fixtures/.gitignore-probe/.planning/probe.md";
+    let ignored = false, why = "";
+    try {
+      why = execFileSync("git", ["check-ignore", "-v", probe], { cwd: ROOT, encoding: "utf8", stdio: [null, "pipe", "pipe"] });
+      ignored = true; // 命令成功返回 ⇒ 它被某条规则命中
+    } catch (e) {
+      ignored = e.status === 0;
+      if (e.status !== 0 && e.status !== 1) {
+        report.fail(`git check-ignore 跑不了(status=${e.status})—— 门禁无法自证,判红(fail-closed)`);
+        return false;
+      }
+    }
+    if (ignored) {
+      report.fail(`仓内夹具目录仍被 gitignore 排掉(${String(why).trim() || "探针 " + probe + " 被忽略"})—— 下次 clone 拿不到夹具,门禁 ENOENT 崩;把 .gitignore 的 .planning/ 锚定到根目录(/.planning/)`);
+      return false;
+    }
+    report.pass("仓内夹具目录不再被 gitignore 排掉(探针法:未跟踪新文件也进得来)");
+    return pass;
 }
 
 // R-34:运行期目录不入库 —— .trae/(prompt 原文 + 本机路径)是运行期产物,

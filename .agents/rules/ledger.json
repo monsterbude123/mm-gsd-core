@@ -257,7 +257,7 @@
       "since": "0.7.5",
       "statement": "预审只审判断题:预审工件里的机器可判发现由机器门判,分类降级不计入 blocker 拦工。",
       "check": "check-review-scope",
-      "_note": "2026-11-19 phase 28-11 落地。33 条人报 BLOCKER 里 19 条(57.6%)机器可判(研究台 taxonomy)——把它们混进预审拦工,就是预审循环失控的第一台发动机(#13/#22/phase 28 三次复发)。机制:plan-ready.mjs 的 classifyArtifactBlockers 按 MACHINE_SIGNS 把预审工件里的机器可判 BLOCKER 行分类降级,拦工只数判断题;机器侧由 28-10 的 14 族门(--plan)当场判。运行期自证:runConvergenceCases 的 rcv-3(rcv 锚点)。",
+      "_note": "2026-11-19 phase 28-11 落地。33 条人报 BLOCKER 里 19 条(57.6%)机器可判(研究台 taxonomy)——把它们混进预审拦工,就是预审循环失控的第一台发动机(#13/#22/phase 28 三次复发)。机制:plan-ready.mjs 的 classifyArtifactBlockers 按 MACHINE_SIGNS 把预审工件里的机器可判 BLOCKER 行分类降级,拦工只数判断题;机器侧由 28-10 的机器门族(--plan)当场判。运行期自证:runConvergenceCases 的 rcv-3(rcv 锚点)。",
       "friction": "low",
       "friction_note": "0 次触发;分类降级静默生效"
     },
@@ -357,6 +357,28 @@
       "friction_note": "静态双判据(git check-ignore 探针 + git ls-files),只在动 .gitignore 或误 git add 运行期目录时才可能红",
       "_note": "2026-12-03 立门(ISSUE-006 第三次复发)。历史:散文规则 + .gitignore 政策行漏了三次(commit 4ecd3a8 / 8a9074f / 8895765)——第三次是 agent 自己发版时 git add -A 又扫进去的,散文拦不住 agent。判据双保险的机制:.gitignore 只防「新文件」,已跟踪文件的改动照样被 add -A 扫进提交(0.7.29 时实测 +44 行正是这个机制)——所以两条都必须查。探针用真实文件跑 git check-ignore(规则写错/被删 → 门禁失效 → 红),fail-closed:目录不可写也判红。活违规输入上线时已实测:git add -f .trae/x → 第二道判红;git rm --cached → 绿。",
       "_候选顾虑回应": "规则 17(提交前扫 diff 查本机路径)是提交侧人肉纪律且跨项目;本条是仓库侧机器门,判的是「运行期目录整体不入库」这一结构性事实,两者互补不重叠。"
+    },
+    {
+      "id": "R-35",
+      "status": "active",
+      "since": "0.7.37",
+      "statement": "门禁自测依赖的仓内夹具必须在 git 索引里:git ls-files 查不到 ⇒ 判红 —— 干净克隆跑门禁不许崩。",
+      "check": "check-fixture-tracked",
+      "friction": "low",
+      "friction_note": "静态单判据(git ls-files),只在动 .gitignore 或新增门禁夹具时才可能红",
+      "_note": "2026-12-06 立门(对抗审批实测抓到的活假绿)。病:.gitignore 里的 `.planning/`(不带斜杠)**匹配任意层级**同名目录,于是 skills/mm-gsd-loop/references/plan-review-fixtures/baseline/.planning/ 整目录被忽略;而 plan-review-gate.mjs 的 --selfcheck 要读它的 28-CONTEXT.md 与 REQUIREMENTS.md(dirty/clean 孪生的 ctx 来源)。后果:npm 包侥幸没事(files 白名单优先),但任何 git clone 的用户拿到的是崩的门禁(ENOENT 崩在 plan-review-gate.mjs:899)——仓内当时无人看守,「文件不在索引里」没人查。与 R-34 分工:R-34 判「运行期目录不许入库」(不许多的),本条判「门禁依赖的仓内路径必须入库」(不许少的),两个方向都要查,缺一个就有一族假绿。已知边界:依赖清单在门禁本体里,新增夹具漏登记这条判不出(它只能判已登记项)—— 故清单随夹具一起改。",
+      "_候选顾虑回应": "与 R-34 互补不重叠(多的方向 vs 少的方向);与 R-16(模块登记三向)不同——那条查门禁模块的登记,本条查夹具文件在不在索引里。"
+    },
+    {
+      "id": "R-36",
+      "status": "active",
+      "since": "0.7.37",
+      "statement": "预审派活必须有界:条目上限由单一常量插值 + 未核实项出口 + 机械取证分工在位 —— 开放式核验任务不会收敛。",
+      "check": "check-review-bounded",
+      "friction": "low",
+      "friction_note": "静态结构判据(读 plan-ready.mjs 查常量与两个出口标记),只在改预审派活提示词时才可能红",
+      "_note": "2026-12-06 立门(使用方报修 GitHub #50 实测)。病:mm-gsd-plan-reviewer 冷上下文子代理预审一个 phase 的 12 张 PLAN,连开 8 轮「再核实一批」—— 每轮只消费 3~4 项、范围由它自己往上扩,措辞逐轮微调(claims/facts/details/in a batch/in a final batch)却永不收敛;累计 168 次工具调用 / 21.8M token / 75 分钟,产出 8 BLOCKER + 20 WARNING + 6 条未核实项。结果质量好但成本形态不可接受。根因两条:①派活没有条目上限(开放式「核实所有 load-bearing facts」天然不收敛);②事实核验被错误委托给子代理逐条读文件(这类「声明 vs 证据」判定本质是成批、有界、逐条独立的批量判定任务)。治法(全在 REVIEW_PROMPT 内,判据同源):①REVIEW_ITEM_CAP 导出单一上限常量(每票 3 条 / 全 phase 30 条),提示词由它插值 —— 数字不许出现第二份(T-20 双载体必然漂移);②未核实项出口:核不完的列清单写清缺什么,不许自行补读扩范围;③核验分工:事实类断言先机械取证(切行段/跑 grep/数计数)成批核,只有取舍与语义题交子代理。判据是结构事实(常量存在且为正整数、提示词真由它插值、两个出口标记在位),任何改动把这三样摘掉当场判红。已知边界:本门只管派活形状,判不了子代理是否真的收敛(那要看遥测里的轮次与工具调用数)。",
+      "_候选顾虑回应": "与 R-25(机器可判发现分类降级)/R-26(收敛判据)不重叠 —— 那两条管的是发现怎么算与轮次怎么停,本条管派活本身有没有界;与 C-06(编排层行为挂不上门)不同 —— 派活提示词是仓内文件,可判。"
     }
   ],
   "candidates": [

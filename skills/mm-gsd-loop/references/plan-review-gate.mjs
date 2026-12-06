@@ -1,4 +1,6 @@
-// plan-review-gate —— 15 族机器门(判据权威;--plan 的接线段只做注入与转发,改判据来这里)。
+// plan-review-gate —— 机器门族判据权威(--plan 的接线段只做注入与转发,改判据来这里)。
+// 族数不写死在散文里:族前缀与夹具对数都会随增删漂移(2026-12-06 对抗审批抓到
+// 「14 族」「15 族」两代口径并存),计数只信 --selfcheck 的实算输出。
 // 来源:研究台 src/gate.mjs 逐函数移植(phase 28-10),每个 detector 都溯源到 phase 28 预审里
 // 人报的一条 BLOCKER;F16 溯源 GitHub #24;F6 字节上限溯源总纲 §9.1(行数门对单行巨串失明)。
 // 纯函数:除调用方注入的基线快照外无仓库 I/O。ctx = { contextText, reqText, baseline: Map, planId }。
@@ -34,7 +36,7 @@ export function parsePlan(text, { headingLevel = 2 } = {}) {
   // one word and miss every file it imports (26-07's verify imports its deliverable on line 2).
   const MULTILINE = new Set(["verify", "action"]);
   // headingLevel 是**选项**不是默认放宽(round3 B1):默认 2 的匹配式逐字保持 —— 既有
-  // `### T1` 夹具不得首次进入 14 族判据;显式传 4 才认 `#{2,4}` + `T3b` 后缀(对齐
+  // `### T1` 夹具不得首次进入机器门判据;显式传 4 才认 `#{2,4}` + `T3b` 后缀(对齐
   // templates/plan.md 的 `### T1` 与检查器口径)。spec-sync 走 4,质量门继续走 2。
   for (const line of lines) {
     const head = headingLevel >= 4
@@ -652,7 +654,7 @@ function checkExitCodeAdjacency(tasks, problems) {
 
 // ---- sequencing: CONTEXT 的 <sequencing> 阶段序与票号对齐 -----------------------
 // T-41-02-A/B:阶段划分本身错了(如「部署档位」排在「模块化」之前)时,票间 depends_on 仍自洽、
-// 14 族门禁全绿。判据:phase 票数 ≥3 且 CONTEXT 无 <sequencing> → advisory(历史 phase 不追溯);
+// 其余机器门全绿。判据:phase 票数 ≥3 且 CONTEXT 无 <sequencing> → advisory(历史 phase 不追溯);
 // 有 <sequencing> 时,本票必须被且只被一个阶段行点名,depends_on 不得指向更晚阶段的票。
 const REPAIR_ID = /^.*-R\d+$/;
 
@@ -872,7 +874,7 @@ export function checkPlanQuality(planText, ctx = {}) {
   return { problems, tasks: tasks.length };
 }
 
-// ---- --selfcheck:28 份 dirty/clean 孪生自证门有牙且不假红 ----
+// ---- --selfcheck:dirty/clean 孪生自证门有牙且不假红(份数由实算输出,不写死) ----
 // dirty 必须出现本族发现(任何 severity;F3 按设计是 advisory);clean 必须零 blocker。
 // 孪生对着 baseline/ 子树判(研究台语料基线的仓库内子集,11 文件);ctx 与研究台 measure 同形状。
 function selfcheck() {
@@ -923,7 +925,8 @@ function selfcheck() {
   }
   console.log(`dirty 吸收 ${dirtyCaught}/${dirtyTotal} · clean 假红 ${cleanFails}/${cleanTotal}`);
   if (dirtyCaught !== dirtyTotal || cleanFails !== 0) process.exit(1);
-  // 计数从实际夹具数出(F17 加进来后是 15)—— 硬编码「0/14」会与上面那行自相矛盾,
+  // 计数从实际夹具数出(这是**夹具对数**,不是族数 —— 2026-12-06 对抗审批抓到它被当成族数引用;
+  // 族前缀实算另有一套,见文件头)—— 硬编码「0/14」会与上面那行自相矛盾,
   // 读的人只会挑一个信(与 deferred 双重呈现同一个病)。
   console.log(`clean 假红 0/${cleanTotal}`);
 }

@@ -1,0 +1,66 @@
+- REQ-1(baseline,0.4.x): 使用者能主动敲一条命令校验任意一份 PLAN 现在能不能开工
+- REQ-2(baseline,0.4.x): 门禁能在规划期发现「票里引用的文件不存在」类假前提
+- REQ-3(baseline,0.4.x): 守卫能拦截危险 git 操作(reset --hard / stash 全族 / force push 等)
+- REQ-4(baseline,0.4.x): 执行期有通用工具(stage/summary/commit/wave-check),使用方不必每 phase 手搓
+- REQ-5: 预审能审计「用户提过但整条链路无人承接」的需求遗漏 —— REQUIREMENTS.md 里的每条 REQ 有票认领
+- REQ-6(baseline,0.4.17): SUMMARY 完成声明逐条对回 REQ(不是 covers 复制,是做完后回填)
+- REQ-7: 审计/预审/执行的检索有优先级与预算(索引/地图优先、白名单输入面),不再陷入无尽 grep 与全目录扫描
+- REQ-8: plan 阶段的研究结论落盘成地图类工件,预审/审计/verify 消费它,不重复搜索研究
+- REQ-9: discuss 阶段意图捕获完整:强制问数 + 收尾复述回写,用户确认 REQ 与决策后才准进 plan
+- REQ-10: exec 零调查靠机制强制(工具面裁剪),不靠散文口号
+- REQ-11: verify 审计范围收紧为 files_modified + diff + 相关测试,门禁坚硬程度可核
+- REQ-12: 地图索引保持入口级轻量(一屏内:目录入口/关键符号/禁区),详细调查交给可用代码索引工具(CodeGraph 类),mm-gsd 不与任何特定索引工具耦合(可替换)
+- REQ-13: mm-gsd 输出文档分层:agent 消费的部分(代码索引/技术细节)与人类消费的部分(流程/上层规划)分开呈现
+- REQ-14: 已装副本机械覆盖更新(mm-gsd update):整删重拷 + 宿主卡刷新 + 守卫脚本,零提问零判断
+- REQ-15(baseline,0.4.18): 遥测周期监控纪律:失败行必须带原因(遥测同源),周期性拉取分析后清空日志等下一周期
+- REQ-16(baseline,0.4.x): mm-gsd 核心能力基线:五步环、fast 通道分级、多 worktree 并发契约、交付终态门禁、报修闭环随包可用(REQUIREMENTS.md 晚于这些能力诞生,回填入册)
+- REQ-17: 项目全程零强耦合:任何外部工具(索引/沙箱/宿主)只以「可用则优先、不可用则降级」的姿态进入纪律,mm-gsd 本体保持零依赖可移植
+- REQ-18: 工具级遥测:宿主 hook 机械记录每次工具调用(含子代理派发角色、grep 计数、近似时长),零上下文污染,不与主/子代理对话冲突
+- REQ-19: 常驻 Web 看板:固定模板渲染 mm-gsd 实时过程状态 —— 各 phase 状态、REQ 拆解与认领、用户原话与 discuss 过程回看、各阶段工件详情;mm-gsd web 启动零依赖本地服务,刷新即最新;对 .planning 只读
+- REQ-20: 看板结构化批注:用户可对 REQ/phase/票 批注(类型:需求遗漏/方向不对/验收不过/备注),落盘 annotations.json;agent 机械发现(checker 黄提醒)并按类型消化后标 digested
+- REQ-21: 点修流程:已交付 phase 的单条细节缺陷,经批注「验收不过」或 verify 新 gap 触发,挂原 phase 修复票(R 票)快速修复并重验原 truth —— 不开新 phase,不贴疤
+- REQ-22: 欠账面板:看板一屏合并呈现「本地账 open 问题 + 未消化批注 + 挂在各阶段工件里的 deferred 条目」,每条带来源文件与处置指引 —— 未做的与挂着的不许只活在聊天里
+- REQ-23: 工具遥测可视化:工具级遥测的工具调用计数按天呈现(零依赖内联 SVG,按项目过滤,不外发)—— 让 grep 螺旋与派发异常不查文件也看得见
+- REQ-24: 跨平台换行规范:Windows 下的换行/LF 判据与处置指引落文档(不改写用户工作区文件)—— 避免行尾不一致引发工件解析漂移
+- REQ-25: REQ 生命周期终态机器可判:.planning/req-ledger.md append-only 四列台账(delivered vX.Y.Z / superseded →REQ-M / obsolete 挂证据),原件零改动;覆盖门跳过已处置 REQ,superseded 的继任 REQ 不存在 → 判红(杜绝假销账)
+- REQ-26: 产品面变更对账与产品文档:PLAN 声明 product_surface 的交付 SHIP 后必须落台账 delivered 行(缺行黄提醒);产品文档 docs/product/ 多文件 —— 只写人读的产品行为(测试能拆测试点/用户能懂/管理者能盘点),禁入 .planning 引用与实现路径,仓库内不进 npm
+- REQ-27: 看板多项目:单进程聚合多项目 .planning/(启动自动注册 cwd + --add 手动追加 + 全局配置持久化),左侧项目列表常驻,目录消失灰显
+- REQ-28: 看板总览优先布局:默认视图为 phase 总览表(一行一 phase) + 顶部筛选,点入看详情;REQ 全表/欠账/遥测降为二级视图 —— 不再长页堆砌
+- REQ-29: 看板呈现 phase 依赖拓扑:拓扑节点图(节点=phase,边=depends_on,零依赖内联 SVG,点击下钻详情)—— 管理者一眼看出谁卡住下游、谁能并行
+- REQ-30: 生产端手记形态口径:STATE 按 L0/L1/L2 索引地图维护、票为 DAG(已有门禁只点名)、SHIP 首行一句话结论(模板字段)—— 写端指引落进技能与模板,焚毁边界说破(临时不落 .planning,append-only 审计永不焚毁)
+- REQ-31: deferred 僵尸清零:未清偿条目逐条归位三层(升级REQ-N / 挂条件 / 关闭 / dismissed),处置台账 append-only 原件零改动,债面板读台账口径;解析噪声(「无。」占位行)不计数;未分类超阈看板黄条防再积
+- REQ-32: verify 门对 go test -run <pattern> / cargo test -- <name> 零匹配场景从 warn 升为 error（阻断执行）——零匹配时 exit 0 假绿是门禁失效,不是「已验证」
+- REQ-33: --phases 冲突检测在某 phase 的 files_modified 为空集时输出 warn「无法核验」,不静默通过——静默通过比没有检测更危险
+- REQ-34: verify 门认定的「已断言」必须是判别性痕迹(零匹配时不可能出现):显式排除零匹配签名(go 的 "no tests to run"/"no test files"、cargo 的无计数 "test result: ok"/"running 0 tests"),只认 go 的 "--- PASS"/"--- FAIL"、cargo 的 "N≥1 passed"/"running N≥1 tests"/"test result: FAILED"、以及零匹配标记的否定式断言;断言标记必须落在真命令上(# 注释行不算)
+- REQ-35: 假绿通道收紧 —— cargo 过滤器按独立 `--` token 识别(`-- --exact`/`-- --skip`/`-- --test-threads=1` 不再漏放);否定式只认 `! grep` 且签名要对得上命令形态(`grep -v` 不算);`echo`/`printf` 段不提供断言标记;「≥1」认字面数字/字符类排除 0/cargo `running N test` 单数,不认 `[0-9]+`
+- REQ-36: 票面 `verify` 字段按缩进续行采集 —— 续行里的测试命令不得逃过零匹配门(字段解析只看首行 = 一个「藏起来就看不见」的通道)
+- REQ-37: 零匹配门的判定单位下沉到管道级(stage)—— 同一段里既有触发命令又有 `grep -v`/`! grep`/`echo` 时,这些管道级分类不得放大成「整段不作判定」;管道切分必须引号感知(`grep -q "a|b"` 不切开);`! grep -v` 不作为否定签名来源
+- REQ-38: 票面 `verify` 字段按 markdown 懒续行语义采集 —— 紧跟字段行的零缩进非空行也算 verify 的内容(渲染上属同一列表项);空行之后的零缩进行不属于该字段
+- REQ-39: 自测产生的门禁失败不得混进 observe 的诊断排行 —— 自测子进程必须声明 sandbox(`GSD_SANDBOX=1`)并把遥测写到临时路径(`GSD_TELEMETRY_PATH`)，不得写真家目录；门禁：一条自测用例断言「自测期间写入临时遥测文件的记录全部带 sandbox 标记、没有 `exit===1 && !sandbox` 的记录」，并断言该文件非空（防空转断言）
+- REQ-40: 已收口(SUMMARY status=complete 覆盖本票)的票不参与票级门与批图门 —— 票级门(frontmatter 契约/四件套/前提存在性/票预算/判别力 lint/零匹配门/cwd 契约/红窗兑现/全文级)与批图门(同 phase 并行撞文件、依赖成环)只对还活着的票生效；跨计划的项目级门(REQ 覆盖门)不受影响；逃逸口 = 新建一张 PLAN 让它回到 live 集合
+- REQ-41: 零匹配门的三面口径 —— 分类面(命令骨架)判定 stage 种类；触发面(命令骨架 + shell wrapper 引号载荷递归)判定有没有会被执行的测试命令，引号里的字面量不得被当成命令；标记面(匹配器模式串原文)判定断言标记；wrapper 载荷(`bash -c`/`sh -c`/`zsh -c`/`dash -c`/`ksh -c`)必须递归参与判定
+
+- REQ-42: 已收口票（SUMMARY 覆盖且 status=complete）退出该票的全部门禁 —— 票级门、决策契约（含可逆性门与核销门）、研究门、前提/载量/需求反核销一律不跑；保留 --plan-check 的预审工件检查与项目级 REQ 覆盖门。覆盖判定顺序：先按 plan 字段规则判（该 SUMMARY 有 plan 字段时它说了算，对不上就是不覆盖）；没有 plan 字段时才按文件名规则判（NN-MM-SUMMARY.md 算 NN-MM 这张票的完成记录，且 SUMMARY 的 phase 字段存在时必须等于票号的 phase 前缀）。收口豁免只在 status=complete 时生效（halted = 受阻，票还活着，见 REQ-43）。
+
+- REQ-43: 「文件名即票号」规则必须带 status 门槛且无条件生效 —— 该规则只在覆盖本票的 SUMMARY 的 `status` 等于 `complete` 时成立，不依赖调用方是否传 opts；status 不等于 complete（含 halted、缺 status 字段）的票在研究触发门、研究消费门、漂移门上一律照判（不得因该规则失明）；既有 `plan:` 字段规则的行为一个字不改（那是旧口径，改它会让存量用户的门禁集体变红）
+- REQ-44: 零匹配门的触发面必须认下列形态 —— ① cargo 的工具链选择器（`cargo +nightly test -- <过滤器>` 与 `cargo test -- <过滤器>` 同等对待，`isFullSuite` 的 cargo 判定同步放宽）；② shell wrapper 词按 basename 判定（`/usr/bin/env bash -c` 覆盖），白名单含 `env`/`sudo`/`nohup`/`command`/`time`/`nice`/`setsid`/`xargs`；③ 四层嵌套的 wrapper 载荷（载荷展开深度上限 3）
+- REQ-45: 一条命令只对应一条可执行的整改建议 —— 「全量」先看有没有按用例名收窄（`go test` 带 `-run` 即收窄，哪怕跨所有包；cargo 的 `--` 后跟位置参数或两个 token 即收窄），再谈成本；被 `isFullSuite` 判为全量套件的命令只由票预算门判红（整改 = 搬到 batch_verify），零匹配门对它们闭嘴；被收窄的命令仍必须断言判别性痕迹
+- REQ-46: 票面 `verify` 引用的自测用例名必须真实存在 —— verify 文本同时含 `--selfcheck` 与 `need = [...]` 时，`need` 里的每个名字必须在 mm-gsd 自己的自测源码（`skills/mm-gsd-loop/references/*.mjs` 与 `skills/mm-gsd-loop/scripts/*.mjs`）里找得到，否则判红「verify 引用的自测用例名不存在 —— 改名后这张票的 verify 会永远红」；该门只对**已收口**的票生效（施工中的票引用还没建的用例名是正常的），且只校验名字存在，不替用户执行 verify
+- REQ-47: 教法与实现必须同源 —— `--` 后接**行为 flag**（如 `--test-threads=1` / `--nocapture`）的 cargo 命令是**全量套件**形态，教法不得把它列成「过滤器形态（须写判别性断言）」；教法只列真过滤器（`cargo test -- --exact my_case` / `cargo test -- --skip x` / `cargo test -- my_case`），并写明全量套件形态的唯一建议是「搬到 batch_verify」
+- REQ-48: 检查器的项目根解析必须尊重 `GSD_PROJECT_DIR` —— 给了 `--planning <dir>` 用它的下一个参数；没给 `--planning` 但给了 `GSD_PROJECT_DIR` 用它；都没有才用 cwd；任何情况下 root 都不得回落到 node 可执行文件路径（否则检查器会替别的项目看工件）
+- REQ-49: 收口判定必须认全两种命名约定 —— ①SUMMARY 的 `plan:` 字段里的 token 命中**票号后缀或完整票号**都算覆盖这张票(SUMMARY 的 phase 必须等于票号 phase);②无 plan 字段时,文件名去掉 `-SUMMARY.md` 与一层任务号后缀 `-T\d+` 后逐字等于票号的(`07-03-T01-SUMMARY.md` = `07-03` 这张票的完成记录)也算覆盖;「什么算完成」的口径一个字不改(status 必须等于 complete,phase 26 D-16 的无条件门槛与 plan 分支的旧口径都不动)—— 门禁只放宽「找哪份完成记录」,不放宽「完成标准」;反例必须仍判活:status≠complete 的同名 SUMMARY、plan 字段对不上别的票、无 SUMMARY 的票
+- REQ-50: observe 只把「当前版本还活的问题」排在前面 —— 遥测写入方在每条记录里带 `ver`(版本由写记录的一方自报:自己位置往上找 name=mm-gsd-core 的 package.json → 兜底 `~/.agents/skills/.mm-gsd-install.json` 的 version → 再没有写 \"unknown\";既有旧记录不回填,按 unknown 处理);observe 的排行分两段:当前版本的失败照旧取前 8 条(没有就明说「当前版本没有失败记录」),旧版本累计折叠成一行(条数 + 版本 + 前 3 条样例)并标注「多半已随升级修掉,升级后重跑一次门禁这里会重置」;历史遥测一条都不删(append-only)
+- REQ-51: 排查提示词与建议提示词必须能一键落盘成批注 —— phase 明细面板的「排查提示词」、REQ 行与技术债务行的「建议提示词」各带一个「一键批注」按钮,点一下就把提示词全文落进 `.planning/annotations.json`(正文=提示词全文所见即所抄;target=`phase:NN` / `REQ:REQ-N` / `debt:<键>`;type=备注;status=open),并给出可核对的落盘回执(批注 id + 看板上的新批注卡片);落盘只走看板既有的唯一写通道 `POST /api/annotations`(schema 校验失败不落盘),**不新增第二条写通道**,不碰其他任何工件;门禁:一条自测断言「一键批注后 annotations.json 里的新条目 text 与屏上提示词逐字相同、target 与 type 符合约定、status=open」,另一条断言「POST 校验失败时 annotations.json 一个字节都不变」
+- REQ-52: REQ 依赖关系必须有网状图展示,边只准来自工件里写着的事实 —— 看板提供一个 REQ 依赖视图,按 knowledge-surface 四步范式呈现(结构化 → 图型化 → 一眼全图 → 披露式明细:hover 摘要 / 点开全文 / Esc 关闭);边的唯一来源是**票级 depends_on**:票 B 依赖票 A 且 A 覆盖 REQ-A、B 覆盖 REQ-B ⇒ 连边 REQ-B → REQ-A;phase 级 depends_on 不折边(那是交付批次先后,不是需求依赖);票号写全号(`28-02`)与写短号(`02`)都认,但短号只在同一个 phase 内解析;没有边的 REQ 画成孤立节点,**不许编边**;边上标「票级依赖」,同一 phase 的 REQ 标「同组」;门禁:一条自测断言「同一批夹具下推导出的边集合与预期逐条相同(多一条少一条都判红)」,另一条断言「没有任何票级依赖的 REQ 不出现在边里」
+- REQ-53: 批注消化这条链必须在 loop 与技能表里闭合,不许出现两套口径 —— 消化能力已存在(`skills/mm-gsd-discuss/SKILL.md` 与 `skills/mm-gsd-plan/SKILL.md` 的「用户批注消化(开头必做)」),本 phase 补的是连接:① `skills/mm-gsd-loop/SKILL.md` 的触发表写清「批注在什么时候由谁消化」;② 看板 skill 的 `SKILL.md` 写「## 完成后 → 回到 mm-gsd-discuss 消化批注」,让它自动进技能表(技能表从 `skills/` 目录派生,新增目录自动有指针卡与 `--route board`);**不新造一个批注消化技能**(能力重复 = 两套口径);门禁:`checkRoutes` 对新 skill 全绿(有 SKILL.md、有「## 完成后」、点名的 mm-gsd 技能存在),且断言全仓只有一处「批注消化」的规则正文(不重复定义)
+- REQ-54: 看板必须退成点缀包,核心流程不管理它 —— 看板的脚本、模板、自测搬到独立 skill 目录 `skills/mm-gsd-board/`;`mm-gsd web` 指向新位置;核心五步环(discuss/plan/exec/verify/loop)与看板之间只保留 `annotations.json` 这一个纯数据契约(看板写、discuss/plan 消费),核心纪律**不引用看板功能**,看板不可用时核心五步环照常跑;门禁:一条自测断言「核心五步环的 SKILL.md 里不出现看板相关表述(白名单只放批注数据契约本身)」,另一条断言「`annotations.json` 不存在时 discuss/plan 的消化步骤不报错」
+- REQ-55: 已交付的升级点只作 phase 文档,不进需求台账 —— v0.7.1 → v0.7.4 的升级点清单写进 phase 28 的 CONTEXT 文档(版本 / 提交号 / 升级点),**不**追加进 REQUIREMENTS.md、**不**在 req-ledger 补处置行;理由:REQ 体系是「待认领的诉求 + 处置台账」,交付记录塞进去会被覆盖门当账管;门禁:断言 `.planning/req-ledger.md` 里没有本 phase 升级点对应的处置行,且 REQUIREMENTS.md 里没有对应的 REQ 条目
+- REQ-56: 一键批注落成「作业」型:批注带作业类型字段 `action`(`diagnose`/`repair`/`requirement`/`note`),消费端(discuss/plan 开头)按类型分流到 **诊断 / 点修 R 票 / 补 REQ / 记参考** 四条明确去处 —— 现有批注只有「审核意见」四种 type,塞作业会变成没人干的活;**服务端只加字段不改既有校验语义**
+- REQ-57: 批注消化后回填结论摘要:批注加 `note` 字段,消化时写入结论摘要、状态改 `digested`,看板上直接显示 —— 现状只有「消化完」没有「消化成什么样」,人还得自己去翻 CONTEXT
+- REQ-58: 技能表/环视图里**核心五步与可选包分栏**:环只列核心技能,声明 `optional: true` 的包另起一栏「可选包(点缀,不参与环)」;核心不硬编码任何包名(判定来自包自己的 frontmatter)
+- REQ-59: **核心** = `skills/` 下除可选包以外的文件 + `bin/`;这些文件(文档、代码、输出文案)不许出现看板的目录名或命令名(README 与 `docs/product/` 是产品文档,允许把它写成「可选包」并写出命令名):含检查器黄提醒文案 `skills/mm-gsd-loop/scripts/gsd-state-check.mjs:775` 的「mm-gsd web 查看」这第 7 处耦合;「批注」这个数据契约可以提,「看板功能」不许提
+- REQ-60: 「核心不许知道可选包」这条长期纪律进 `.agents/rules/ledger.json` 的 **active** 区(不是候选区),门禁 = `checkCoreBoundary`:①核心 `.md` 不许出现包的显示名(只扫 .md,.mjs 里的禁则词表合法)②核心任何文件不许出现包的目录名/命令名(别名不查)③没有包时返回 0 条(核心不要求可选包存在)
+- REQ-61: REQ 依赖网状图带**诊断标注**:空态明说「还没人写票级依赖(这不是『这些需求彼此无关』)」;孤立且无人认领的节点标「无人认领」;同 phase 用底纹圈「同组 · phase NN」(位置关系,不是依赖);图例写清实线=票级依赖
+- REQ-62: 升级点清单**挂到已有 REQ**:phase 28 CONTEXT 的升级点表加「对应 REQ」列,只引用已存在的 REQ 号、**不**为升级点新建 REQ、**不**动 req-ledger —— 用户要的是「记录需求点」,挂不上 REQ 的清单只是变更日志
+- REQ-63: **discuss 落 REQ 前必须先深挖**:每条用户诉求先答出四个问题(① 真实需求:背后那个用户动作是什么 ② 谁消费:谁在什么时候看它/用它 ③ 什么时候会废:什么情况下没人用 ④ 做完长什么样:可观察的结果),答案落 `.planning/<NN>-CONTEXT.md` 的 `<mining>` 节(每条 REQ 一块),确认门要连深挖结论一起复述;由机器门 `checkRequirementMining` 在 `--plan` 时核对「本 phase 票覆盖的每条 REQ 都有四个答案」,缺一条判红;该纪律进台账 active 区
+- REQ-64: 门禁别把**散文里的决策引用**当成新决策:决策声明一律写成带方括号的 ID(`[D-NN]`,模板已经这么教),散文里的裸引用(以 `- D-04` 这种形态出现)不算声明 —— 现状是可逆性门认裸引用、核销门只认方括号,同一篇文档两把尺子,一句散文就把整个 phase 判红(这次就是这么被卡住的);机器门 = 三条决策契约同一口径 + 自测里「散文裸引用不判红」与「真决策少可逆性标记仍然判红」两条对着干的用例

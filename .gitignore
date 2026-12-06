@@ -1,5 +1,12 @@
 # 运行期产物,不该进仓库
-.planning/
+# 锚定根目录(/.planning/):不带斜杠的 `.planning/` 匹配**任意层级**同名目录,
+# 于是 skills/mm-gsd-loop/references/plan-review-fixtures/**/.planning/
+# (门禁孪生夹具,必须入库)被一并忽略 —— 干净克隆跑 plan-review-gate --selfcheck
+# 直接 ENOENT 崩(对抗审批 2026-12-06 实测)。
+# 锚定根目录后,仓根的运行期目录照旧忽略,仓内任意层级的 .planning/ 夹具目录一律放行;
+# 下面的 ! 例外是同一件事的双保险(万一日后又改回不锚定的写法,夹具仍能进索引)。
+/.planning/
+!skills/mm-gsd-loop/references/plan-review-fixtures/**/.planning/
 .issue/
 *.bak-mmgsd
 mm-gsd-runs.jsonl
@@ -25,6 +32,10 @@ skills/mm-gsd-board/build/
 .video_agent/
 .zcode/
 out/
+
+# 本轮会话的临时材料(经验自审 / 对抗审批草稿 / 探针脚本)—— 是工作过程的记录,
+# 不是仓库资产;里面的判断未走完流程,进库会把「半成品」当规范。结论落 docs/ 与台账。
+.scratch/
 
 # autoresearch 会话状态(冻结基准在 .auto/,绝不进仓库)
 .auto/

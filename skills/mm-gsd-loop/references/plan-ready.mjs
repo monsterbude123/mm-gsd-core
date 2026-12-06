@@ -16,7 +16,7 @@ import { join } from "node:path";
 /** 29 起新规划按 phase 一次预审;28 及更早的在制 phase 走祖父路径(决定 #3:存量施工不判死) */
 export const PHASE_CONVERGENCE_REQUIRED_FROM = 29;
 
-/** 机器可判签名(#10 四类 + #24 + F2/F5 措辞):预审工件里命中即分类降级,拦工交给 15 族机器门 */
+/** 机器可判签名(#10 四类 + #24 + F2/F5 措辞):预审工件里命中即分类降级,拦工交给机器门族 */
 export const MACHINE_SIGNS = /(零匹配|自证|数错|二次解析|捕获邻接|恒真|基线里已经存在|零数据输入|判据失灵)/;
 
 /**
@@ -67,7 +67,7 @@ export function readPhaseConvergence(planDir, phase) {
   return out;
 }
 
-/** 预审工件的 blocker 行分类:命中机器可判签名的行不计入拦工(R-25),拦工交给 15 族机器门 */
+/** 预审工件的 blocker 行分类:命中机器可判签名的行不计入拦工(R-25),拦工交给机器门族 */
 export function classifyArtifactBlockers(cfPath) {
   const text = existsSync(cfPath) ? readFileSync(cfPath, "utf8") : "";
   const machineLines = [];
@@ -98,12 +98,27 @@ function frontmatter(text) {
 
 /** 派预审的提示词。判据在 mm-gsd-verify「执行前预审」节,这里只给调用形状。
  *  宿主装了 mm-gsd-plan-reviewer 卡(reviewerCard,物理只读)就用卡派;没卡按本提示词派。 */
+
+/**
+ * 预审一轮的核验条目上限(I-042/#50 实测:子代理连开 8 轮「再核实一批」,168 次工具调用 /
+ * 21.8M token / 75 分钟,范围由它自己往上扩 —— 开放式「核实所有 load-bearing facts」
+ * 天然不收敛)。
+ *
+ * **数字只有这一处**:提示词里的文案由它插值生成,判据(门禁)也读它 ——
+ * 复制一份到散文里就会漂(双载体必然漂移,T-20)。
+ * 编排层可按票数给更小的额度,不许给更大的。
+ */
+export const REVIEW_ITEM_CAP = { perTicket: 3, perPhase: 30 };
+
 export const REVIEW_PROMPT = [
   "按 mm-gsd-verify 的「执行前预审」节复核下面这份 PLAN:",
   "  · 工具限 Read/Grep/Glob(物理只读 —— 有 mm-gsd-plan-reviewer 卡就用卡派)",
   "  · 只读 CONTEXT / PLAN / REQ,不看写它的过程(自己写自己审不算数)",
   "  · 每条发现带 severity(BLOCKER/WARNING/INFO);缺 severity 一律当 BLOCKER",
   "  · 格式契约:BLOCKER 行用 `- [BLOCKER] ` 列表行开头 —— 扫描按行首区域记号计数,散文提及不计(I-021)",
+  `  · 条目上限:本轮最多核验 ${REVIEW_ITEM_CAP.perTicket} 条/票、全 phase 合计 ${REVIEW_ITEM_CAP.perPhase} 条 —— 核不完就不核,不许自己往上扩范围`,
+  "  · 核验分工:事实类断言先做机械取证(切行段 / 跑 grep / 数计数)成批核,只有取舍与语义题才交给你判",
+  "  · 未核实项出口:到上限仍未核的条目,列成「未核实项」清单交回(附已核/未核计数),不许自行补读去扩范围",
   "  · 只报发现,不处方 —— 改法归写票的人",
   "  · 发现清单以文本返回,不写任何文件;PLAN-CHECK 工件由调用方落盘:",
   "    status(passed|blocked)/blockers/warnings/plan",
@@ -137,7 +152,7 @@ export function checkPlanReady({ planPath }, phaseCtx = {}) {
   // 无 round 字段不判(历史工件零误伤)。
   const round = Number(fm.round ?? 0) || 0;
   if (round > 2) problems.push({ msg: `${base}: 预审轮次 round=${round} > 上限 2 —— 整改轮次到顶`, fix: "升级到人裁决分歧,agent 不再自开下一轮复审(plan-check 收敛判据)" });
-  // 机器可判发现分类降级(R-25):命中签名的 BLOCKER 行不计入拦工,拦工交给 15 族机器门(--plan)
+  // 机器可判发现分类降级(R-25):命中签名的 BLOCKER 行不计入拦工,拦工交给机器门族(--plan)
   const cls = classifyArtifactBlockers(cf);
   classified.push(...cls.machineLines.map((l) => "[MACHINE-CLASSIFIABLE] " + l));
   if (st === "blocked") {

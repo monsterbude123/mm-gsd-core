@@ -67,7 +67,7 @@ export function runWaveFromDagCases({ eqN }) {
   eqN(real06.get("28-06"), 5, "wvd-4 28-06 真实形态推导 5(手写 6 与之不符,门在 --plan 批图区判红)");
 }
 
-/** 15 族机器门用例组(28-10):真调 checkPlanQuality,判据掏空时这些锚点一起红 */
+/** 机器门族用例组(28-10):真调 checkPlanQuality,判据掏空时这些锚点一起红 */
 export function runReviewGateCases({ eqN }) {
   const mk = (verify) => [
     "---", "phase: \"41\"", "plan: \"01\"", "goal: 夹具票", "files_modified:", "  - bin/x.mjs",
