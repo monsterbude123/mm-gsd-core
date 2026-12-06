@@ -814,6 +814,49 @@ export function checkFixtureTracked(report) {
     return pass;
 }
 
+// R-37:自测里不许硬编码形态相关的路径 —— 门禁自测必须在**用户真实形态**下也能跑。
+//
+// 病(2026-12-06 装回复现实测):自测里 `new URL("../../../bin/mm-gsd.mjs", import.meta.url)`
+// 硬编码仓内布局。形态一换就指错地方:①仓内开发形态 → 对;②npm 平铺(node_modules/mm-gsd-core/
+// skills/ 与 bin/ 同级)→ 恰好也对;③**用户真实形态**(skill 装在 ~/.agents/skills/mm-gsd-loop/,
+// bin 在 npm 全局 prefix)→ ../../../ 落到 ~/.agents/,那里没有 bin/ —— D-06 与 update 两组用例
+// 共 7 项全红。后果比测试失败更坏:**「自测红」在装回形态下会被读成「装回版坏了」**,
+// 而真实情况是自测的路径假设不成立 —— 用户拿到的那一份才是最该验的形态,却验不了。
+//
+// 判据(可机判):自测文件里凡是从自身位置推仓内相对路径的地方,必须走共用解析器
+// (references/bin-locator.mjs 的 locateMmGsdBin)—— 它按 仓内 → skill 所在包根 → npm 全局
+// → PATH shim 还原 的顺序找,三种形态都找得到,且只认 node 能直接执行的 .mjs
+// (.cmd/.ps1 是批处理,node 跑不了 —— 交出去前必须还原成真 .mjs)。
+export function checkSelftestFormAgnostic(report) {
+    const DIR = R("skills", "mm-gsd-loop", "references");
+    let files = [];
+    try { files = readdirSync(DIR).filter((f) => f.startsWith("selftest-") && f.endsWith(".mjs")); } catch { /* 无目录判红 */ }
+    if (!files.length) { report.fail("找不到自测文件(skills/mm-gsd-loop/references/selftest-*.mjs)—— 门禁无法自证,判红"); return false; }
+    let pass = true;
+    // 形态相关的硬编码:从自身位置往上/往外推 bin 这类「假设仓库布局」的写法
+    const PATTERNS = [
+        { re: /new URL\(\s*"\.\.\/\.\.\/\.\.\/[^"]*bin\//, why: "从自测文件上溯三级找 bin(假设仓内布局;装回形态指错)" },
+        { re: /new URL\(\s*"\.\.\/\.\.\/[^"]*bin\//, why: "从自测文件上溯两级找 bin(假设仓内布局;装回形态指错)" },
+    ];
+    for (const f of files) {
+        const src = readFileSync(join(DIR, f), "utf8");
+        for (const p of PATTERNS) {
+            const m = src.match(p.re);
+            if (m) {
+                report.fail(`${f}: ${p.why} —— 改用 locateMmGsdBin(共用解析器,三种形态都找得到)(R-37)`);
+                pass = false;
+            }
+        }
+        // 自测要真跑 bin 时,必须用共用解析器(不许自己拼路径)
+        if (/mm-gsd\.mjs/.test(src) && !/locateMmGsdBin/.test(src) && !f.includes("bin-locator")) {
+            report.fail(`${f}: 引用了 mm-gsd.mjs 但没走 locateMmGsdBin —— 自测的 bin 路径必须形态感知(R-37)`);
+            pass = false;
+        }
+    }
+    if (pass) report.pass(`自测的 bin 路径形态感知(${files.length} 个自测文件,无仓内布局硬编码)`);
+    return pass;
+}
+
 // R-34:运行期目录不入库 —— .trae/(prompt 原文 + 本机路径)是运行期产物,
 // 随 release 入库等于把用户会话原文发上公网 npm(GitHub 侧也只是好一点)。
 // 历史教训:纯散文规则漏了三次(commit 4ecd3a8 / 8a9074f / 8895765),

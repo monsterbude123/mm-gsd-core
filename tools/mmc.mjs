@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { missingRules, BASELINE_RULES } from "./rule-baseline.mjs";
 import { MAIN_FILE_BASELINE } from "./main-file-baseline.mjs";
-import { checkArtifactLedger, checkBudget, checkChannelSafety, checkCoreBoundary, checkCriterionSync, checkFixtureTracked, checkGateCases, checkGateSelftest, checkInstallTraceable, checkIssueEvidence, checkLedgerIntegrity, checkMainFileOwnership, checkModeOrdering, checkNoSilentNoop, checkPackageVerifiable, checkReferenceMap, checkReleaseTags, checkReportFailsLoud, checkReportReachable, checkRequirementMining, checkResearchConsumed, checkReviewBounded, checkReviewConvergence, checkReviewScope, checkRuntimeDirUntracked, checkSyntaxAndModes, checkTemplatesSelfValidate, checkTicketSize, checkUpdateMapsLatest, checkWaveFromDag, checkWebTemplateJs, checkZeroDep } from "./checks/core-checks.mjs";
+import { checkArtifactLedger, checkBudget, checkChannelSafety, checkCoreBoundary, checkCriterionSync, checkFixtureTracked, checkGateCases, checkGateSelftest, checkInstallTraceable, checkIssueEvidence, checkLedgerIntegrity, checkMainFileOwnership, checkModeOrdering, checkNoSilentNoop, checkPackageVerifiable, checkReferenceMap, checkReleaseTags, checkReportFailsLoud, checkReportReachable, checkRequirementMining, checkResearchConsumed, checkReviewBounded, checkSelftestFormAgnostic, checkReviewConvergence, checkReviewScope, checkRuntimeDirUntracked, checkSyntaxAndModes, checkTemplatesSelfValidate, checkTicketSize, checkUpdateMapsLatest, checkWaveFromDag, checkWebTemplateJs, checkZeroDep } from "./checks/core-checks.mjs";
 import { baselineDrift, deadGates, checkCardClaims, checkCardRefresh } from "./module-registry.mjs";
 import { collectFiles, countLines } from "./budget.mjs";
 import { fileURLToPath } from "node:url";
@@ -91,6 +91,7 @@ const CHECKS = {
   "check-runtime-dir-untracked"(report) { return checkRuntimeDirUntracked(report); },
   "check-fixture-tracked"(report) { return checkFixtureTracked(report); },
   "check-review-bounded"(report) { return checkReviewBounded(report); },
+  "check-selftest-form-agnostic"(report) { return checkSelftestFormAgnostic(report); },
 };
 const pathBase = (p) => p.split("/").pop();
 

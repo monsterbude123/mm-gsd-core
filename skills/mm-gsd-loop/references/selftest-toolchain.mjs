@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { checkBatchVerifyLints } from "../references/verification-gates.mjs";
+import { locateMmGsdBin } from "./bin-locator.mjs";
 
 const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.meta.url));
 
@@ -79,7 +80,12 @@ export function runToolchainCases(t) {
     mkdirSync(join(d, ".agents", "skills", "mm-gsd-plan"), { recursive: true });
     writeFileSync(join(d, ".agents", "skills", "mm-gsd-plan", "OLD.txt"), "stale");
     writeFileSync(join(d, ".zcode", "agents", "mm-gsd-plan.md"), "user content");
-    const BIN = fileURLToPath(new URL("../../../bin/mm-gsd.mjs", import.meta.url));
+    // bin 解析:update 用例要跑的是**被测的这一份**(它的素材来自它自己旁边的包)——
+    // 找到 npm 全局另一份(不同版本)去 update,测的就不是这个包了。
+    // locateMmGsdBin 优先仓内相对路径;装回形态下 skill 目录在 ~/.agents/skills/,
+    // 包根在 npm 的 node_modules/mm-gsd-core/ —— 从 skill 目录上溯三层拿到那个包根。
+    const BIN = locateMmGsdBin(import.meta.url);
+    if (!BIN) { eqN(false, true, "update 用例:找不到 mm-gsd bin(仓内相对路径与 npm 全局路径都没有)"); rmSync(d, { recursive: true, force: true }); return; }
     let code = 0;
     try { execFileSync(process.execPath, [BIN, "update", "--home", d], { stdio: "pipe" }); }
     catch (e) { code = e.status ?? 1; }

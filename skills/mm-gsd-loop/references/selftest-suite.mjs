@@ -11,6 +11,7 @@ import { checkWebTemplateJs } from "./web-template-gate.mjs";
 import { checkUpdateScenarios, parseInstallTarget } from "./update-gate.mjs";
 import { cmpVersion, pickCoverAction, pickUpdateAction } from "./update-resolve.mjs";
 import { checkRequirementMining, checkRequirementMiningAll, phaseReqs } from "./requirement-mining.mjs";
+import { locateMmGsdBin } from "./bin-locator.mjs";
 import { checkPhaseCoverage, checkReversibility } from "./decision-gates.mjs";
 import { checkTicketPremises } from "./verification-gates.mjs";
 import { staleDecisions, coveredDecisions, phaseCovered, staleNote, planExists, runDecisionContracts, checkPlanCheckArtifacts } from "./ticket-alive.mjs";
@@ -862,10 +863,14 @@ export function runPlanCheckE2ECases(st) {
     eqN(p3.code, 0, "机器判据全过 + 预审 passed → 退出码 0");
     eqN(p3.out.includes("可以开工"), true, "机器判据全过 + 预审 passed → 输出「可以开工」");
     // D-06:用户真正敲的那条命令(mm-gsd check --plan-check)也要跑通 —— bin 那一跳同样会断
-    const bin = fileURLToPath(new URL("../../../bin/mm-gsd.mjs", import.meta.url));
+    // bin 路径走共用解析器(仓内开发形态与 npm 装回形态位置不同,硬编码相对路径会让装回形态全红)
+    const bin = locateMmGsdBin(import.meta.url);
     let p4 = { code: 1, out: "" };
-    try { p4 = { code: 0, out: execFileSync(process.execPath, [bin, "check", "--plan-check", ".planning/01-01-PLAN.md"], { cwd: dir, encoding: "utf8", stdio: "pipe" }) }; }
-    catch (e) { p4 = { code: e.status ?? 1, out: String(e.stdout || "") + String(e.stderr || "") }; }
+    if (!bin) { p4 = { code: 1, out: "找不到 mm-gsd bin(仓内相对路径与 npm 全局路径都没有)" }; }
+    else {
+      try { p4 = { code: 0, out: execFileSync(process.execPath, [bin, "check", "--plan-check", ".planning/01-01-PLAN.md"], { cwd: dir, encoding: "utf8", stdio: "pipe" }) }; }
+      catch (e) { p4 = { code: e.status ?? 1, out: String(e.stdout || "") + String(e.stderr || "") }; }
+    }
     eqN(p4.code, 0, "用户侧命令 mm-gsd check --plan-check 退出码 0(D-06)");
     eqN(p4.out.includes("可以开工"), true, "用户侧命令 mm-gsd check --plan-check 输出「可以开工」");
     // ---- phase 26 D-07 / REQ-36:verify 字段的缩进续行也要进零匹配门的视野 ----
