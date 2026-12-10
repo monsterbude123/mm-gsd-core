@@ -528,6 +528,11 @@ export function runTelemetryViewCases({ eqN, eqArr }) {
   eqN(judgeReuse(jwl3).reds.length, 0, "42-03-j8 白名单③样例不红");
   eqN(judgeExit(jwl3), 0, "42-03-j9 白名单③样例退出码 0");
   eqN(judgeOut(jwl3).includes("白名单③"), true, "42-03-j10 输出写明白名单③命中");
+  // ③′ 白名单②:prompt_scan 里声明「全新模块」→ 不红(三种白名单各有样例,T-42-03-C)
+  const jwl2 = [jrow(0, { fp: "fp-n", tk: "42-03", instance_id: "inst-n1", role: J_BUILD }), jrow(10, { fp: "fp-n", tk: "42-03", instance_id: "inst-n2", role: J_BUILD, prompt_scan: "全新模块首次进场,本方向第一次开工" })];
+  eqN(judgeReuse(jwl2).reds.length, 0, "42-03-j10b 白名单②样例不红");
+  eqN(judgeExit(jwl2), 0, "42-03-j10c 白名单②样例退出码 0");
+  eqN(judgeOut(jwl2).includes("白名单②"), true, "42-03-j10d 输出写明白名单②命中");
   // ④ 推断档:两条无宿主 instance_id、无续接标记 → 疑似 + 计数,不判红、退出码 0
   const jinf = [jrow(0, { fp: "fp-i", tk: "42-03", role: J_BUILD }), jrow(10, { fp: "fp-i", tk: "42-03", role: J_BUILD })];
   const ji = judgeReuse(jinf);
