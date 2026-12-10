@@ -15,6 +15,7 @@ import {
   computeEfficiency, renderEfficiencyOverview,
   summarizeRunsWindow, renderRunsEfficiency,
   computeInstanceIdentity, renderInstanceOverview, normalizeTelemetryPath,
+  judgeReuse, renderReuseJudge,
 } from "./telemetry-view.mjs";
 
 // 子代理工具名单源(I-031/#43):原来三处各写一份且已漂移 —— 认 Task+Agent 的记录侧、
@@ -171,6 +172,8 @@ export function runToolStats({ path, log = console.log }) {
     for (const line of renderFrictionOverview(computeToolFriction([]))) log(line);
     for (const line of renderEfficiencyOverview(computeEfficiency([]))) log(line);
     for (const line of renderInstanceOverview(computeInstanceIdentity([]))) log(line);
+    // 遥测文件不存在或零行 → 判红档位无从谈起,仍返回 0(不拿空数据判红)
+    for (const line of renderReuseJudge(judgeReuse([]))) log(line);
     return 0;
   }
   const byCwd = new Map();
@@ -181,6 +184,11 @@ export function runToolStats({ path, log = console.log }) {
   }
   // 42-02(REQ-87):实例身份归并与三个数 —— 算术在 telemetry-view.mjs,这里只做接线与渲染。
   const ident = computeInstanceIdentity(rows);
+  // 42-03(REQ-88):复用纪律判定 —— 算术在 telemetry-view.mjs,这里只做接线、渲染与**退出码**。
+  // 退出码:有红项 → 1,否则 0。调用方 gsd-state-check.mjs 已是 process.exit(runToolStats(...)),
+  // 那一行不改 —— 退出码自动跟着走。门禁落在使用方自己的机器上(repo health 保持封闭,
+  // 没有哪个 check 读用户级遥测 —— 42-RESEARCH §3 的实测结论)。
+  const judge = judgeReuse(rows, ident);
   const L = [
     `\nmm-gsd 工具日志(${rows.length} 行,${byCwd.size} 个项目;日志 ${path})`,
     "  时长为近似值:窗口 = 实例首段 → 该实例的下一次派发,单票时长按各实例分段归集(近似,宿主无实例结束信号) —— 观测面,不判红",
@@ -189,6 +197,8 @@ export function runToolStats({ path, log = console.log }) {
     ...renderEfficiencyOverview(computeEfficiency(rows)),
     // 42-02(REQ-87):实例身份 + 三个数 —— 复用率口径不动(取不到仍是「不可得」),推断档另起一行标明
     ...renderInstanceOverview(ident),
+    // 42-03(REQ-88):复用纪律判定 —— 这一块**会判红**:观测档违规 → 本命令退出码非 0
+    ...renderReuseJudge(judge),
   ];
   for (const [cwd, rs] of byCwd) {
     const cf = computeToolFriction(rs);
@@ -207,7 +217,7 @@ export function runToolStats({ path, log = console.log }) {
   }
   log(L.join("\n"));
   log("");
-  return 0;
+  return judge.reds.length ? 1 : 0;
 }
 
 /**

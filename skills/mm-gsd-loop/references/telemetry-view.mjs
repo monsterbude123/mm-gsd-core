@@ -283,8 +283,11 @@ export function computeInstanceIdentity(rows, root = null) {
     let seq = 0;
     let current = null;              // 该 cwd 当前未闭合的实例(读行归属它)
 
+    // roles/scans/briefs:白名单判定要读的三个面(42-03 追加)。
+    // 为什么挂在实例上而不是行上:白名单是**对这个新开的实例**的声明,不是对某一行文字的声明 ——
+    // 一个实例由多行派发构成,声明写在首行,挂在实例上才不会漏判。
     const newInst = (fp, tk, phase, key, src) => {
-      const inst = { instance_key: key, cwd, fp, tk, phase, src, dispatches: 0, firstTs: null, lastTs: null };
+      const inst = { instance_key: key, cwd, fp, tk, phase, src, dispatches: 0, firstTs: null, lastTs: null, roles: [], scans: [], briefs: [] };
       cwdInsts.push(inst);
       instances.push(inst);
       return inst;
@@ -327,6 +330,14 @@ export function computeInstanceIdentity(rows, root = null) {
       groupCurrent.set(fp, inst);
       current = inst;
       inst.dispatches += 1;
+      // 白名单判定要读的三个面(42-03):角色声明、声明窗口(prompt_scan 前 300 字)、brief。
+      // 只按**显式声明**认 —— 没声明即不命中(白名单要由主张者举证)。
+      const role = String(r.role ?? "").trim();
+      if (role && !inst.roles.includes(role)) inst.roles.push(role);
+      const scan = String(r.prompt_scan ?? "").trim();
+      if (scan && !inst.scans.includes(scan)) inst.scans.push(scan);
+      const brief = String(r.brief ?? "").trim();
+      if (brief && !inst.briefs.includes(brief)) inst.briefs.push(brief);
       if (inst.firstTs === null) inst.firstTs = String(r.ts ?? "");
       inst.lastTs = String(r.ts ?? "");
       enriched[i] = { ...r, instance_key: inst.instance_key, instance_src: rowSrc, phase: inst.phase, tk: inst.tk, fp: inst.fp };
@@ -486,6 +497,278 @@ export function renderInstanceOverview(inst) {
     for (const p of d.phases) {
       L.push(`    · 复用面（推断）: ${p.cwd} phase ${p.phase || "(不可得)"} → 方向级实例 ${p.directionInstances} 个 vs 团队形状 ${p.modules}+1=${p.teamShape} —— 宿主无续接标记可见,这一行是推断不是观测（依据:复用走 task_append 不走 task 新开,无标记的派发按新实例计）`);
     }
+  }
+  return L;
+}
+
+// ---- 42-03(REQ-88):复用纪律判定 —— 红 / 疑似 / 不可得 三档 ----
+//
+// 纪律原文(mm-gsd-loop/SKILL.md:94-98):
+//   :94 稳定团队制 —— 「一个 phase 一个团队,团队规模 ≈ 模块数 + 1 个审核角色;子代理实例数 ≫ 这个形状 = 复用失效」
+//   :98 合法新开白名单(仅三种)—— ① Judge 自己就是修复者 ② 全新模块首次进场 ③ 600k 触顶或 resume 失败
+//        +「白名单外新开 = 浪费,复盘时逐个对账」
+//
+// 三档口径(D-05:判红不判红由数据可得性决定,不能只看「数超没超阈值」):
+//   · 观测 —— 实例身份是宿主给的(行带 instance_id,或有 resume_src 归并)。**只有这一档判红**。
+//   · 推断 —— 宿主没给标识,「实例数」其实等于「派发行数」,分不清真复用与假复用 → 只报疑似,
+//     **不判红、不改退出码**(仓内原话:误报的门禁等于没有门禁;合法换人两条路径都落在这个形态上)。
+//   · 不可得 —— 票号或方向键认不出 → 单独计数、单列提示,不判红、不影响退出码。
+//
+// 分组键**必须带 cwd**:遥测是用户级全局文件,各 mm-gsd 项目都从 phase 01 / 票 01-01 起,
+// 不带 cwd 会跨项目串号(红项会指名另一个项目的票)。
+//
+// 两条红条件(REQ-88 的两个「或」,两条都实现):
+//   ① 同 phase 内的**实例总数**超过团队形状(该 phase 内不同票号数 + 1)—— 分子分母同层;
+//     拿单桶的实例数去比 phase 的团队形状,那条条件近乎恒绿。
+//   ② 同 (票, 方向) 内不同 instance_key 数 > 1 且不命中三种白名单。
+
+/** 角色分类:施工/修复 vs 审核/评审。取**先声明**的那一族(角色写在提示词首段,后面是边界说明)。 */
+const ROLE_BUILD = /(施工|修复|执行者|执行端|执行|建造|builder|fixer|worker|executor)/i;
+const ROLE_REVIEW = /(审核|评审|验收|复核|验证|judge|reviewer|verifier)/i;
+
+/** 白名单②的声明词:全新模块 / 首次进场 */
+const WL_NEW_MODULE = /(全新模块|首次进场)/;
+/** 白名单③的声明词:触顶 / 600k / resume 失败(空白可变形,大小写归一) */
+const WL_CAP = /(触顶|600k|resume\s*失败)/i;
+
+/** 三种白名单的固定措辞(输出里要写明命中的是哪一种) */
+const WL_LABELS = Object.freeze({
+  judgeFixer: "白名单①(该实例是施工/修复、组内首个是审核/评审)",
+  newModule: "白名单②(声明「全新模块」「首次进场」)",
+  cap: "白名单③(声明「触顶」「600k」「resume 失败」)",
+});
+const WL_ALL = Object.freeze([WL_LABELS.judgeFixer, WL_LABELS.newModule, WL_LABELS.cap]);
+
+/** 红项依据出处(纪律原文坐标) */
+const EVIDENCE_RED = "mm-gsd-loop/SKILL.md:98「白名单外新开 = 浪费」+ 合法新开白名单三种;:94 稳定团队制(团队规模 ≈ 模块数 + 1);实例身份档位 = 观测(宿主给的 instance_id / 续接标记)";
+/** 疑似项依据出处(为什么只报疑似) */
+const EVIDENCE_SUSPECT = "mm-gsd-loop/SKILL.md:101 I-036 复用走 task_append、不走 task 新开 —— 宿主没给实例标识时,无标记的派发只能算新实例,分不清真复用与假复用,故只报疑似不判红";
+
+/**
+ * 角色分类(纯函数)。
+ * @param {unknown} text 角色声明文本(提示词首段)
+ * @returns {"build"|"review"|""} 族;认不出 → 空串(白名单只按显式声明认)
+ */
+function classifyRole(text) {
+  const t = String(text ?? "");
+  const b = t.search(ROLE_BUILD);
+  const r = t.search(ROLE_REVIEW);
+  if (b < 0 && r < 0) return "";
+  if (b < 0) return "review";
+  if (r < 0) return "build";
+  return b <= r ? "build" : "review";   // 先声明的那一族说了算(角色段在首行,后面是边界说明)
+}
+
+/**
+ * 白名单判定:这个新开的实例命中了哪几种合法理由。
+ *
+ * **只按显式声明认** —— 没声明即不命中(仓库纪律:白名单要由主张者举证)。
+ * ① 该实例角色属施工/修复、组内首个实例角色属审核/评审
+ *    (纪律原话是「不得核销自己写的东西」,**不是**「角色不同就豁免」—— 后者比纪律松:
+ *     它会把同方向的第二个不同角色代理也放进白名单)
+ * ② prompt_scan 或 brief 里声明「全新模块」「首次进场」
+ * ③ 声明「触顶」「600k」「resume 失败」
+ *
+ * @param {object} inst 新开的那个实例
+ * @param {object} firstInst 同组首个实例
+ * @returns {Array<{key: string, label: string}>} 命中的白名单
+ */
+function whitelistHits(inst, firstInst) {
+  const hits = [];
+  const mine = classifyRole(inst.roles?.[0] ?? "");
+  const theirs = classifyRole(firstInst?.roles?.[0] ?? "");
+  if (mine === "build" && theirs === "review") hits.push({ key: "judgeFixer", label: WL_LABELS.judgeFixer });
+  const declared = [...(inst.scans ?? []), ...(inst.briefs ?? [])].join("\n");
+  if (WL_NEW_MODULE.test(declared)) hits.push({ key: "newModule", label: WL_LABELS.newModule });
+  if (WL_CAP.test(declared)) hits.push({ key: "cap", label: WL_LABELS.cap });
+  return hits;
+}
+
+/**
+ * 复用纪律判定(纯函数,零 I/O)。
+ *
+ * @param {Array<object>} rows 遥测行
+ * @param {object|null} [ident] 已算好的 computeInstanceIdentity 结果(调用方已有就别重算)
+ * @returns {{
+ *   reds: Array<object>, suspected: Array<object>, whitelisted: Array<object>,
+ *   unavailable: {rows: number},
+ *   tier: "observed"|"inferred"|"none", dispatchRows: number, observed: number, inferred: number
+ * }}
+ */
+export function judgeReuse(rows, ident = null) {
+  const id = ident ?? computeInstanceIdentity(rows);
+  const raw = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === "object" && isSubagentTool(r.tool));
+
+  // 不可得:票号或方向键认不出的派发行 —— 单独计数,不判红、不影响退出码
+  const unavailableRows = raw.filter((r) => !String(r.tk ?? "").trim() || !String(r.fp ?? "").trim()).length;
+
+  // 方向组:(cwd, phase, tk, fp)—— 带 cwd,理由见本节开头
+  const groups = new Map();
+  for (const inst of id.instances) {
+    if (!inst.fp || !inst.tk) continue;    // 不可得:不进方向级判定
+    const key = [inst.cwd, inst.phase, inst.tk, inst.fp].join("\u0000");
+    if (!groups.has(key)) groups.set(key, { cwd: inst.cwd, phase: inst.phase, tk: inst.tk, fp: inst.fp, instances: [] });
+    groups.get(key).instances.push(inst);
+  }
+
+  const reds = [];
+  const suspected = [];
+  const whitelisted = [];           // 命中白名单的合法新开 —— 输出要写明命中的是哪一种
+  const justified = new Set();      // 命中白名单的额外实例 = 合法新开,不算浪费,也不进 phase 的分子
+  const phaseOffenders = new Map(); // (cwd,phase) → 未被白名单解释的新开(phase 级红项要指名)
+
+  for (const g of groups.values()) {
+    if (g.instances.length < 2) continue;
+    const first = g.instances[0];
+    const observed = g.instances.every((i) => i.src === INSTANCE_SRC.observed);
+    const tier = observed ? INSTANCE_SRC.observed : INSTANCE_SRC.inferred;
+    const unjustified = [];
+    for (const ex of g.instances.slice(1)) {
+      const hits = whitelistHits(ex, first);
+      if (hits.length) {
+        justified.add([ex.cwd, ex.instance_key].join("\u0000"));
+        ex.whitelist = hits.map((h) => h.label);
+        whitelisted.push({
+          cwd: g.cwd, phase: g.phase, tk: g.tk, fp: g.fp,
+          instance_key: ex.instance_key, tier,
+          hits: hits.map((h) => h.label),
+        });
+      } else {
+        unjustified.push(ex);
+      }
+    }
+    if (!unjustified.length) continue;   // 全是合法新开 → 不是浪费
+    const offenders = unjustified.map((u) => ({
+      instance_key: u.instance_key, role: u.roles?.[0] ?? "",
+      tk: g.tk, fp: g.fp, missing: WL_ALL.slice(),
+    }));
+    const pkey = [g.cwd, g.phase].join("\u0000");
+    if (!phaseOffenders.has(pkey)) phaseOffenders.set(pkey, []);
+    phaseOffenders.get(pkey).push(...offenders);
+    const item = {
+      kind: "direction", cwd: g.cwd, phase: g.phase, tk: g.tk, fp: g.fp,
+      instances: g.instances.length,
+      dispatches: g.instances.reduce((s, i) => s + i.dispatches, 0),
+      tier, offenders,
+      groups: [{ tk: g.tk, fp: g.fp, instances: g.instances.length }],
+    };
+    if (observed) reds.push({ ...item, evidence: EVIDENCE_RED });
+    else suspected.push({ ...item, evidence: EVIDENCE_SUSPECT });
+  }
+
+  // phase 层:实例总数 vs 团队形状 —— 分子分母同层(同 phase 的实例数 vs 该 phase 的模块数 + 1)
+  const phases = new Map();
+  for (const inst of id.instances) {
+    if (!inst.tk || !inst.fp) continue;   // 不可得不进分子(不可得不影响退出码)
+    const key = [inst.cwd, inst.phase].join("\u0000");
+    if (!phases.has(key)) phases.set(key, { cwd: inst.cwd, phase: inst.phase, tks: new Set(), insts: [], groups: new Map() });
+    const p = phases.get(key);
+    p.tks.add(inst.tk);
+    p.insts.push(inst);
+    const gk = [inst.tk, inst.fp].join("\u0000");
+    p.groups.set(gk, (p.groups.get(gk) ?? 0) + 1);
+  }
+  for (const p of phases.values()) {
+    const teamShape = p.tks.size + 1;
+    // 命中白名单的合法新开不算「浪费」—— 合法新开把团队撑大不是纪律要拦的事(白名单只按显式声明认)
+    const counted = p.insts.filter((i) => !justified.has([i.cwd, i.instance_key].join("\u0000")));
+    if (counted.length <= teamShape) continue;
+    const observed = p.insts.every((i) => i.src === INSTANCE_SRC.observed);
+    const groups = [...p.groups.entries()].map(([k, n]) => {
+      const cut = k.indexOf("\u0000");
+      return { tk: k.slice(0, cut), fp: k.slice(cut + 1), instances: n };
+    }).sort((a, b) => b.instances - a.instances);
+    // 红项必须指名票号与方向:取该 phase 内实例最多的那个方向组(并列取第一个)
+    const head = groups[0] ?? { tk: "", fp: "" };
+    const item = {
+      kind: "phase", cwd: p.cwd, phase: p.phase, tk: head.tk, fp: head.fp,
+      instances: counted.length,
+      totalInstances: p.insts.length,
+      modules: p.tks.size, teamShape,
+      dispatches: p.insts.reduce((s, i) => s + i.dispatches, 0),
+      tier: observed ? INSTANCE_SRC.observed : INSTANCE_SRC.inferred,
+      offenders: phaseOffenders.get([p.cwd, p.phase].join("\u0000")) ?? [],
+      groups,
+    };
+    if (observed) reds.push({ ...item, evidence: EVIDENCE_RED });
+    else suspected.push({ ...item, evidence: EVIDENCE_SUSPECT });
+  }
+
+  return {
+    reds,
+    suspected,
+    whitelisted,
+    unavailable: { rows: unavailableRows },
+    tier: id.observed > 0 ? "observed" : (id.inferred > 0 ? "inferred" : "none"),
+    dispatchRows: raw.length,
+    observed: id.observed,
+    inferred: id.inferred,
+  };
+}
+
+/**
+ * 复用纪律判定的文本块(纯函数,空数据也照印 —— 标「暂无」而不是 0)。
+ *
+ * 三档必须自报:红项带 phase/票号/方向/实例数 + 档位标注 + 依据出处 + 缺哪一种声明;
+ * 疑似项单列(只报数,不判红,不影响退出码);不可得单列(不判红、不影响退出码)。
+ * **档位自报那一行必须在** —— 「本机宿主未给实例标识,只报疑似不拦你」这件事不能靠读代码才知道。
+ */
+export function renderReuseJudge(j) {
+  const d = j && typeof j === "object" ? j : { reds: [], suspected: [], whitelisted: [], unavailable: { rows: 0 }, tier: "none", dispatchRows: 0 };
+  const L = ["  复用纪律判定(REQ-88「白名单外新开 = 浪费」):"];
+  if (!d.dispatchRows) {
+    L.push("    · 档位自报: 无派发行 —— 没有实例身份可判(不判红)");
+    L.push("    · 红项 0 条 · 疑似 0 条 · 不可得 0 行 · 白名单命中 0 处");
+    return L;
+  }
+  L.push(d.tier === "observed"
+    ? "    · 档位自报: 本机宿主给实例标识,这条纪律会拦你"
+    : "    · 档位自报: 本机宿主未给实例标识,只报疑似不拦你 —— 这是设计,不是坏了");
+
+  if (d.reds.length) {
+    L.push(`    · 红项 ${d.reds.length} 条(判红 → 本命令退出码非 0):`);
+    for (const r of d.reds) {
+      const head = r.kind === "phase"
+        ? `${r.cwd} · phase ${r.phase || "(不可得)"} · 票 ${r.tk || "(不可得)"} · 方向 ${r.fp || "(不可得)"} → ${r.instances} 个实例 > 团队形状 ${r.modules}+1=${r.teamShape}`
+        : `${r.cwd} · phase ${r.phase || "(不可得)"} · 票 ${r.tk || "(不可得)"} · 方向 ${r.fp || "(不可得)"} → ${r.instances} 个实例(同向重复新开)`;
+      L.push(`      ✗ [${r.kind === "phase" ? "phase 超团队形状" : "同向多实例"}] ${head}`);
+      L.push(`        档位:${r.tier} · 依据:${r.evidence}`);
+      if (r.kind === "phase" && r.groups?.length) {
+        L.push(`        实例分布:${r.groups.map((g) => `${g.tk}/${g.fp}×${g.instances}`).join(", ")}`);
+      }
+      if (r.offenders?.length) {
+        L.push(`        缺声明的实例:${r.offenders.map((o) => `${o.instance_key}(角色:${o.role || "(未标)"})`).join(", ")}`);
+        L.push(`        缺:${WL_ALL.join(" / ")} —— 补上任意一种显式声明即可消号`);
+      } else if (r.kind === "phase") {
+        L.push(`        说明:超出部分不是同向重复派发,是方向数超过团队形状(每组各 1 个实例)`);
+      }
+    }
+  } else {
+    L.push("    · 红项 0 条(白名单外新开 = 浪费:本轮没有观测档的违规)");
+  }
+
+  if (d.suspected.length) {
+    L.push(`    · 疑似 ${d.suspected.length} 条(只报数,不判红,不影响退出码):`);
+    for (const s of d.suspected) {
+      const head = s.kind === "phase"
+        ? `${s.cwd} · phase ${s.phase || "(不可得)"} · 票 ${s.tk || "(不可得)"} · 方向 ${s.fp || "(不可得)"} → ${s.instances} 个(推断)实例 > 团队形状 ${s.modules}+1=${s.teamShape}`
+        : `${s.cwd} · phase ${s.phase || "(不可得)"} · 票 ${s.tk || "(不可得)"} · 方向 ${s.fp || "(不可得)"} → ${s.dispatches} 次派发 / ${s.instances} 个(推断)实例`;
+      L.push(`      ? [${s.kind === "phase" ? "phase 超团队形状" : "同向多实例"}] ${head}`);
+      L.push(`        档位:${s.tier} · 依据:${s.evidence}`);
+    }
+  } else {
+    L.push("    · 疑似 0 条(没有推断档的多实例迹象)");
+  }
+
+  L.push(`    · 不可得 ${d.unavailable?.rows ?? 0} 行(票号或方向键认不出 → 不判红、不影响退出码)`);
+  // 白名单命中要写明是哪一种 —— 「没报红」也得让读的人知道是被哪条白名单解释掉的
+  if (d.whitelisted?.length) {
+    L.push(`    · 白名单命中 ${d.whitelisted.length} 处(合法新开,不是浪费):`);
+    for (const w of d.whitelisted) {
+      L.push(`      ✓ ${w.cwd} · phase ${w.phase || "(不可得)"} · 票 ${w.tk || "(不可得)"} · 方向 ${w.fp || "(不可得)"} → ${w.hits.join(" / ")}`);
+    }
+  } else {
+    L.push("    · 白名单命中 0 处(没有新开被显式声明解释)");
   }
   return L;
 }

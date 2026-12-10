@@ -15,7 +15,7 @@ import { locateMmGsdBin } from "./bin-locator.mjs";
 import { checkPhaseCoverage, checkReversibility } from "./decision-gates.mjs";
 import { checkTicketPremises } from "./verification-gates.mjs";
 import { staleDecisions, coveredDecisions, phaseCovered, staleNote, planExists, runDecisionContracts, checkPlanCheckArtifacts } from "./ticket-alive.mjs";
-import { phaseHealth } from "./telemetry-aggregate.mjs";
+import { phaseHealth, runToolStats } from "./telemetry-aggregate.mjs";
 import { checkRoutes, routeSection, pointerCard, reviewerCard, buildRouteBrief } from "./agent-routing.mjs";
 import { depsFromPlanText, deriveWaves } from "./worktree-view.mjs";
 import { renderSpec, renderTickets, checkSpec, importTickets } from "./spec-sync.mjs";
@@ -28,7 +28,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { aggregateByDay, computeInstanceIdentity, renderInstanceOverview, renderEfficiencyOverview, computeEfficiency } from "./telemetry-view.mjs";
+import { aggregateByDay, computeInstanceIdentity, renderInstanceOverview, renderEfficiencyOverview, computeEfficiency, judgeReuse, renderReuseJudge } from "./telemetry-view.mjs";
 // 42-02(REQ-87):派生函数真调 —— 静态 import 摆在明面上,「用例手写注入 fp/tk」一眼可见
 import { deriveRole, derivePromptLine1, deriveTicketKey, derivePromptScan, deriveDirectionFingerprint } from "../hooks/hook-coverage.mjs";
 
@@ -497,6 +497,80 @@ export function runTelemetryViewCases({ eqN, eqArr }) {
   eqN(["① 方向级实例数", "② 跨实例重复读", "③ 单票时长", "复用面（推断）", "近似"].every((k) => view.includes(k)), true, "42-02-m10 三个数 + 复用面(推断) + 「近似」标注都出现在遥测视图里");
   eqN(view.includes("推断不是观测"), true, "42-02-m10b 复用面那行标明是推断不是观测");
   rmSync(mergeTmp, { recursive: true, force: true });
+
+  // ---- 42-03(REQ-88):复用纪律判红 —— 观测档才判红,推断档只报疑似,不可得单独计数 ----
+  // 反方向纪律:每个用例都断言**两个方向**(该红的红 / 该不红的不红),不许只断言「不抛异常」。
+  // 「造一个违规输入,证明它真的会红」:端到端那条真跑 gsd-state-check.mjs --stats --tools,断言退出码。
+  // 夹具走注入的临时文件,**不碰真实 ~/.agents/mm-gsd-tools.jsonl**。
+  const J_BUILD = "你是 mm-gsd 的施工方,照 PLAN 施工,只做这一票";
+  const J_REVIEW = "你是 mm-gsd 的审核代理,只审不修";
+  const jrow = (min, o) => ({ ts: new Date(Date.UTC(2026, 0, 6, 9, min)).toISOString(), cwd: PROJECT_ROOT, tool: "Task", subagent_type: "gsd-worker", ...o });
+  const judgeTmp = mkdtempSync(join(tmpdir(), "mm-gsd-reuse-42-"));
+  const judgeFile = join(judgeTmp, "tools.jsonl");
+  const writeJudge = (rs) => writeFileSync(judgeFile, rs.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+  const judgeExit = (rs) => { writeJudge(rs); return runToolStats({ path: judgeFile, log: () => {} }); };
+  const judgeOut = (rs) => { writeJudge(rs); let o = ""; runToolStats({ path: judgeFile, log: (s) => { o += s + "\n"; } }); return o; };
+  // ① 观测档违规样例:同 (cwd, phase, tk, fp)、不同 instance_key、role 相同、无白名单声明
+  const jvio = [jrow(0, { fp: "fp-v", tk: "42-03", instance_id: "inst-v1", role: J_BUILD }), jrow(10, { fp: "fp-v", tk: "42-03", instance_id: "inst-v2", role: J_BUILD })];
+  const jv = judgeReuse(jvio);
+  eqN(jv.reds.length, 1, "42-03-j1 观测档违规样例判红(同向多实例、无白名单声明)");
+  eqN([jv.reds[0]?.phase, jv.reds[0]?.tk, jv.reds[0]?.fp, jv.reds[0]?.instances].join("|"), "42|42-03|fp-v|2", "42-03-j2 红项指名 phase/票/方向/实例数");
+  eqN(["phase 42", "票 42-03", "方向 fp-v", "2 个实例"].every((k) => renderReuseJudge(jv).join("\n").includes(k)), true, "42-03-j2b 红项在输出文本里指名 phase/票/方向/实例数");
+  eqN(judgeExit(jvio), 1, "42-03-j3 违规样例退出码 1(退出码跟着红项走)");
+  eqN(judgeOut(jvio).includes("本机宿主给实例标识,这条纪律会拦你"), true, "42-03-j4 观测档自报那一行在输出里");
+  // ② 白名单①:组内首个是审核/评审、该实例是施工/修复 → 不红,并写明命中哪一种
+  const jwl1 = [jrow(0, { fp: "fp-w", tk: "42-03", instance_id: "inst-w1", role: J_REVIEW }), jrow(10, { fp: "fp-w", tk: "42-03", instance_id: "inst-w2", role: J_BUILD })];
+  eqN(judgeReuse(jwl1).reds.length, 0, "42-03-j5 白名单①样例不红");
+  eqN(judgeExit(jwl1), 0, "42-03-j6 白名单①样例退出码 0");
+  eqN(judgeOut(jwl1).includes("白名单①"), true, "42-03-j7 输出写明白名单命中的是哪一种");
+  // ③ 白名单③:prompt_scan 里声明「触顶」→ 不红
+  const jwl3 = [jrow(0, { fp: "fp-c", tk: "42-03", instance_id: "inst-c1", role: J_BUILD }), jrow(10, { fp: "fp-c", tk: "42-03", instance_id: "inst-c2", role: J_BUILD, prompt_scan: "上下文触顶,本票强制新开" })];
+  eqN(judgeReuse(jwl3).reds.length, 0, "42-03-j8 白名单③样例不红");
+  eqN(judgeExit(jwl3), 0, "42-03-j9 白名单③样例退出码 0");
+  eqN(judgeOut(jwl3).includes("白名单③"), true, "42-03-j10 输出写明白名单③命中");
+  // ④ 推断档:两条无宿主 instance_id、无续接标记 → 疑似 + 计数,不判红、退出码 0
+  const jinf = [jrow(0, { fp: "fp-i", tk: "42-03", role: J_BUILD }), jrow(10, { fp: "fp-i", tk: "42-03", role: J_BUILD })];
+  const ji = judgeReuse(jinf);
+  eqN([ji.reds.length, ji.suspected.length].join(","), "0,1", "42-03-j11 推断档只报疑似、不判红(疑似计数 +1)");
+  eqN(judgeExit(jinf), 0, "42-03-j12 推断档退出码 0(疑似不影响退出码)");
+  eqN(judgeOut(jinf).includes("本机宿主未给实例标识,只报疑似不拦你 —— 这是设计,不是坏了"), true, "42-03-j13 推断档自报那一行在输出里");
+  // ⑤ 不可得:一行缺 tk → 不可得计数 +1、不红、退出码 0
+  const jun = [jrow(0, { fp: "fp-u", tk: "", instance_id: "inst-u1", role: J_BUILD })];
+  const ju = judgeReuse(jun);
+  eqN([ju.unavailable.rows, ju.reds.length].join(","), "1,0", "42-03-j14 不可得样例:计数 +1、不红");
+  eqN(judgeExit(jun), 0, "42-03-j15 不可得样例退出码 0");
+  // ⑥ 团队形状那条红条件(分子分母同层):4 个实例 / 2 张票 → 4 > 2+1=3 → 判红
+  const jps = [
+    jrow(0, { fp: "fp-p1", tk: "42-03", instance_id: "inst-p1", role: J_BUILD }),
+    jrow(10, { fp: "fp-p2", tk: "42-03", instance_id: "inst-p2", role: J_BUILD }),
+    jrow(20, { fp: "fp-p3", tk: "42-04", instance_id: "inst-p3", role: J_BUILD }),
+    jrow(30, { fp: "fp-p4", tk: "42-04", instance_id: "inst-p4", role: J_BUILD }),
+  ];
+  const jp = judgeReuse(jps);
+  eqN([jp.reds.length, jp.reds[0]?.kind].join(","), "1,phase", "42-03-j16 团队形状那条红条件也实现(phase 内实例总数 > 模块数+1)");
+  eqN([jp.reds[0]?.instances, jp.reds[0]?.teamShape].join("/"), "4/3", "42-03-j17 团队形状红项分子分母同层(4 个实例 vs 2 张票+1=3)");
+  // ⑦ cwd 进分组键:不同项目的同 (phase,票,方向) 不串号(遥测是用户级全局文件)
+  const jxc = [jrow(0, { fp: "fp-x", tk: "42-03", instance_id: "inst-x1", role: J_BUILD, cwd: "D:/mm-gsd-other-proj" }), jrow(10, { fp: "fp-x", tk: "42-03", instance_id: "inst-x2", role: J_BUILD })];
+  eqN(judgeReuse(jxc).reds.length, 0, "42-03-j18 分组键带 cwd:不同项目同向不串号(不误红)");
+  // ⑧ 端到端:真跑 gsd-state-check.mjs --stats --tools,断言退出码 —— 「造违规输入,证明它真的会红」
+  const checkerPath = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "gsd-state-check.mjs");
+  const e2eDir = mkdtempSync(join(tmpdir(), "mm-gsd-reuse-e2e-"));
+  const e2eTool = join(e2eDir, "tools.jsonl");
+  const runStatsCli = (rs) => {
+    writeFileSync(e2eTool, rs.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    const res = spawnSync(process.execPath, [checkerPath, "--stats", "--tools"], {
+      cwd: e2eDir, encoding: "utf8",
+      env: { ...process.env, GSD_TOOL_TELEMETRY_PATH: e2eTool, GSD_TELEMETRY_PATH: join(e2eDir, "runs.jsonl"), GSD_SANDBOX: "1" },
+    });
+    return { code: res.status, out: String(res.stdout ?? "") };
+  };
+  const eVio = runStatsCli(jvio);
+  eqN(eVio.code !== 0, true, "42-03-j19 端到端:违规样例跑 --stats --tools 退出码非 0");
+  eqN(eVio.out.includes("复用纪律判定"), true, "42-03-j20 端到端:输出里有复用纪律判定块(非零退出码不是崩了)");
+  eqN(runStatsCli(jwl1).code, 0, "42-03-j21 端到端:合规样例退出码 0");
+  eqN(runStatsCli(jinf).code, 0, "42-03-j22 端到端:疑似样例退出码 0");
+  rmSync(e2eDir, { recursive: true, force: true });
+  rmSync(judgeTmp, { recursive: true, force: true });
 }
 
 /** 核心边界门用例组(28-04,R-28):脏树/净树/无包树/包内豁免真调 checkCoreBoundary;夹具只用假包名 */
