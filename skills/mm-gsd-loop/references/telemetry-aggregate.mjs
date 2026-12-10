@@ -14,6 +14,7 @@ import {
   renderFrictionOverview,
   computeEfficiency, renderEfficiencyOverview,
   summarizeRunsWindow, renderRunsEfficiency,
+  computeInstanceIdentity, renderInstanceOverview, normalizeTelemetryPath,
 } from "./telemetry-view.mjs";
 
 // 子代理工具名单源(I-031/#43):原来三处各写一份且已漂移 —— 认 Task+Agent 的记录侧、
@@ -88,6 +89,8 @@ export function runStats({ path, scope, all, log = console.log }) {
  * 用户三问各对应一个数:grep 了多少次、子代理派发与角色分布、每个子代理跑多久。
  * 近似时长的窗口终止符 = 该 cwd 的**下一个 Task 行**,末次派发标「进行中」(预审 F2:
  * 宿主无 PostToolUse/UserPromptSubmit 可作精确终止符);记录器只 append,推导只在聚合层。
+ * 42-02(REQ-87)起单票时长按**实例**分段归集(每实例一段,替掉整票一个窗口)——
+ * 仍是近似:本机没有实例结束信号,实例右界以「该实例的下一次派发」为准。
  * 观测面:不判红不评分,也不与 runs.jsonl 的门禁分析混流(量级差一个数量级)。
  */
 const isPlanningToolOp = (r) => {
@@ -167,6 +170,7 @@ export function runToolStats({ path, log = console.log }) {
     log("  跑 install --hooks 装上工具遥测(PreToolUse 机械记录,零上下文污染)后自然积累,再回来看 --stats --tools。");
     for (const line of renderFrictionOverview(computeToolFriction([]))) log(line);
     for (const line of renderEfficiencyOverview(computeEfficiency([]))) log(line);
+    for (const line of renderInstanceOverview(computeInstanceIdentity([]))) log(line);
     return 0;
   }
   const byCwd = new Map();
@@ -175,30 +179,31 @@ export function runToolStats({ path, log = console.log }) {
     if (!byCwd.has(k)) byCwd.set(k, []);
     byCwd.get(k).push(r);
   }
+  // 42-02(REQ-87):实例身份归并与三个数 —— 算术在 telemetry-view.mjs,这里只做接线与渲染。
+  const ident = computeInstanceIdentity(rows);
   const L = [
     `\nmm-gsd 工具日志(${rows.length} 行,${byCwd.size} 个项目;日志 ${path})`,
-    "  时长为近似值:窗口 = Task 行 → 该项目下一个 Task 行,末次派发标「进行中」(宿主无 PostToolUse) —— 观测面,不判红",
+    "  时长为近似值:窗口 = 实例首段 → 该实例的下一次派发,单票时长按各实例分段归集(近似,宿主无实例结束信号) —— 观测面,不判红",
     ...renderFrictionOverview(computeToolFriction(rows)),
     // 34-02(REQ-70):resume 复用率与 context-thrash —— 与摩擦概览并排,同一观测面纪律
     ...renderEfficiencyOverview(computeEfficiency(rows)),
+    // 42-02(REQ-87):实例身份 + 三个数 —— 复用率口径不动(取不到仍是「不可得」),推断档另起一行标明
+    ...renderInstanceOverview(ident),
   ];
   for (const [cwd, rs] of byCwd) {
     const cf = computeToolFriction(rs);
     const tasks = rs.filter((r) => isSubagentRow(r));
     const byType = {};
     for (const t of tasks) { const k = String(t.subagent_type ?? "(未标)"); byType[k] = (byType[k] ?? 0) + 1; }
-    let mins = 0, open = null;
-    tasks.forEach((t, i) => {
-      const start = Date.parse(t.ts);
-      if (isNaN(start)) return;
-      const end = i + 1 < tasks.length ? Date.parse(tasks[i + 1].ts) : Date.now();
-      const m = Math.max(0, Math.round((end - start) / 60000));
-      if (i + 1 < tasks.length) mins += m;
-      else open = m;
-    });
+    // 单票时长:按**实例**分段(替掉「Task 行 → 下一个 Task 行」的整票一个窗口;仍是近似)
+    const cwdKey = normalizeTelemetryPath(cwd);
+    const tickets = ident.ticketDurations.filter((t) => t.cwd === cwdKey);
+    const dur = tickets.length
+      ? tickets.map((t) => `${t.label} ${Math.round(t.totalMs / 60000)}m(${t.segments} 段${t.open ? ",末段进行中" : ""})`).join("  ")
+      : "(无带票号的派发行)";
     L.push(`\n  ${cwd}`);
     L.push(`    grep ${cf.grepCalls} 次(Grep 行 + Bash 含 grep/rg)   派发 ${cf.taskCalls} 次(${Object.entries(byType).map(([k, v]) => k + "×" + v).join(", ") || "无"})`);
-    L.push(`    过程工件操作 ${cf.planningRatio}% (${cf.planningOps}/${cf.totalCalls})   连续派发 ${cf.consecutiveTaskDispatches} 次   近似时长 ${mins}m${open !== null ? ` + 末次进行中 ${open}m` : "(无进行中的派发)"}`);
+    L.push(`    过程工件操作 ${cf.planningRatio}% (${cf.planningOps}/${cf.totalCalls})   连续派发 ${cf.consecutiveTaskDispatches} 次   单票时长(按实例分段,近似时长): ${dur}`);
   }
   log(L.join("\n"));
   log("");

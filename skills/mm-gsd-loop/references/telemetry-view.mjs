@@ -31,6 +31,15 @@ function normalizePath(p) {
 }
 
 /**
+ * 路径归一(导出给聚合层复用同一把尺:两处各写一份归一化,迟早分叉)。
+ * @param {unknown} p 路径
+ * @returns {string} 归一后的路径
+ */
+export function normalizeTelemetryPath(p) {
+  return normalizePath(p);
+}
+
+/**
  * 本地日键:把遥测行的 ts(UTC ISO 串)转成本地日期 `YYYY-MM-DD`。
  *
  * 为什么先转本地时间再取日期(D-03 钉死):ts 是 UTC ISO 串,直接 slice(0,10) 取的是
@@ -213,6 +222,271 @@ export function renderRunsEfficiency(rs) {
     ? `    · 耗时 P50 ${r.p50}ms / P95 ${r.p95}ms(${r.measured} 次含时长)`
     : "    · P50/P95 耗时: 暂无数据 —— duration_ms 自 34-02 起采集,历史行无此字段");
   for (const s of r.slow ?? []) L.push(`      慢模式 ${s.duration_ms}ms · ${s.mode} · ${s.cwd} · ${new Date(s.ts).toLocaleString()}`);
+  return L;
+}
+
+// ---- 42-02(REQ-87):实例身份归并 + 三个数(方向级实例数 / 跨实例重复读 / 单票时长) ----
+//
+// 三档口径(D-04):**观测**(宿主给了稳定标识或续接标记,据它归并)、**推断**(宿主没给,
+// 按方向键与仓库自身的复用纪律推)、**不可得**(方向键都认不出 → 单独计数,不进方向级计数)。
+//
+// 归并规则(PLAN 42-02 T2 ①,按 (cwd, fp) 分组、组内按 ts 排序):
+//   · 行带 instance_id(宿主给的稳定标识)→ 同 id 的行归到同一个实例,记「观测」;
+//   · 行不带 instance_id 但带 resume_src(宿主给的续接标记)→ 归并到本组当前未闭合的实例,记「观测」;
+//   · 行两者都没有 → 新开一个实例,记「推断」。
+//     **依据**:复用走 task_append、不走 task 新开(仓库自身的 I-036 纪律)——
+//     所以没有续接标记的派发只能算新实例。这是可引用的出处,不是凭空猜。
+//
+// 计数口径:数**归并后的实例键**,不数宿主的 instance_id ——
+// 按宿主 id 数在推断档下恒等于 1(每个实例只有一个 id),数出来是假的。
+
+/** 实例归并档位(观测 / 推断 / 不可得) */
+export const INSTANCE_SRC = Object.freeze({ observed: "观测", inferred: "推断", unavailable: "不可得" });
+
+/**
+ * 实例归并 + 三个数(纯函数,零 I/O)。
+ *
+ * @param {Array<{ts?: string, cwd?: string, tool?: string, fp?: string, tk?: string, instance_id?: string, resume_src?: string, target_path?: string}>} rows 遥测行
+ * @param {string|null} [root] 项目根;给了就只算该项目的行
+ * @returns {{
+ *   rows: Array<object>, instances: Array<object>, directions: Array<object>, phases: Array<object>,
+ *   crossInstance: Array<object>, withinInstance: Array<object>, ticketDurations: Array<object>,
+ *   observed: number, inferred: number, unavailable: {rows: number, instances: number}
+ * }}
+ */
+export function computeInstanceIdentity(rows, root = null) {
+  const want = root ? normalizePath(root) : null;
+  const list = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === "object"
+    && (!want || normalizePath(r.cwd) === want));
+
+  const byCwd = new Map();
+  list.forEach((r, i) => {
+    const k = normalizePath(r.cwd) || "(未知项目)";
+    if (!byCwd.has(k)) byCwd.set(k, []);
+    byCwd.get(k).push({ r, i });
+  });
+
+  const instances = [];
+  const enriched = new Array(list.length);
+  const reads = [];          // 带实例归属的读行(跨实例/同实例重复读的原料)
+  let unavailableRows = 0;   // 方向键认不出的派发行数(不可得,单独计数)
+
+  for (const [cwd, items] of byCwd) {
+    items.sort((a, b) => {
+      const ta = Date.parse(a.r.ts ?? ""), tb = Date.parse(b.r.ts ?? "");
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+      return a.i - b.i;   // 同一 ts 时按原序兜底:排序不许不稳定
+    });
+    const hostMap = new Map();      // 宿主 instance_id → 实例
+    const groupCurrent = new Map(); // fp → 本组当前未闭合的实例
+    const cwdInsts = [];
+    let seq = 0;
+    let current = null;              // 该 cwd 当前未闭合的实例(读行归属它)
+
+    const newInst = (fp, tk, phase, key, src) => {
+      const inst = { instance_key: key, cwd, fp, tk, phase, src, dispatches: 0, firstTs: null, lastTs: null };
+      cwdInsts.push(inst);
+      instances.push(inst);
+      return inst;
+    };
+
+    for (const { r, i } of items) {
+      if (!isSubagentTool(r.tool)) {
+        const path = String(r.target_path ?? "").trim();
+        if (path && String(r.tool ?? "").toLowerCase() === "read") {
+          reads.push({ cwd, path, instance_key: current ? current.instance_key : "" });
+        }
+        enriched[i] = {
+          ...r, instance_key: current ? current.instance_key : "", instance_src: current ? current.src : "",
+          phase: current ? current.phase : "", tk: current ? current.tk : "",
+        };
+        continue;
+      }
+      const fp = String(r.fp ?? "").trim();
+      const tk = String(r.tk ?? "").trim();
+      const phase = tk ? tk.slice(0, 2) : "";   // phase 键取票号前两位;tk 空则 phase 也空
+      const hostId = String(r.instance_id ?? "").trim();
+      const resumeSrc = String(r.resume_src ?? "").trim();
+      if (!fp) unavailableRows++;              // 无方向键 → 不可得,单独计数
+      let inst = null;
+      let rowSrc = "";
+      if (hostId) {
+        inst = hostMap.get(hostId) || null;
+        if (!inst) { inst = newInst(fp, tk, phase, "obs:" + hostId, INSTANCE_SRC.observed); hostMap.set(hostId, inst); }
+        inst.src = INSTANCE_SRC.observed;
+        rowSrc = INSTANCE_SRC.observed;
+      } else if (resumeSrc) {
+        inst = groupCurrent.get(fp) || null;   // 本组当前未闭合的实例
+        if (!inst) inst = newInst(fp, tk, phase, "obs:resume:" + (seq++), INSTANCE_SRC.observed);
+        inst.src = INSTANCE_SRC.observed;      // 宿主给了续接标记 → 这一组有观测证据
+        rowSrc = INSTANCE_SRC.observed;
+      } else {
+        inst = newInst(fp, tk, phase, "inf:" + (seq++), INSTANCE_SRC.inferred);
+        rowSrc = INSTANCE_SRC.inferred;
+      }
+      groupCurrent.set(fp, inst);
+      current = inst;
+      inst.dispatches += 1;
+      if (inst.firstTs === null) inst.firstTs = String(r.ts ?? "");
+      inst.lastTs = String(r.ts ?? "");
+      enriched[i] = { ...r, instance_key: inst.instance_key, instance_src: rowSrc, phase: inst.phase, tk: inst.tk, fp: inst.fp };
+    }
+
+    // 实例右界 = 该实例的**下一次派发**(本机没有实例结束信号 → 仍是近似,只是比项目级窗口细一档)
+    for (let k = 0; k < cwdInsts.length; k++) {
+      const inst = cwdInsts[k];
+      const next = cwdInsts[k + 1];
+      inst.open = !next;
+      inst.endTs = next ? next.firstTs : new Date().toISOString();
+      const t0 = Date.parse(inst.firstTs ?? ""), t1 = Date.parse(inst.endTs ?? "");
+      inst.durationMs = (Number.isFinite(t0) && Number.isFinite(t1)) ? Math.max(0, t1 - t0) : 0;
+    }
+  }
+
+  // ① 方向级实例数:按 (cwd, phase, tk, fp) 归并后的**实例键**数
+  const dirMap = new Map();
+  for (const inst of instances) {
+    if (!inst.fp) continue;                       // 无方向键 → 不进方向级计数
+    const key = [inst.cwd, inst.phase, inst.tk, inst.fp].join("\u0000");
+    if (!dirMap.has(key)) dirMap.set(key, { cwd: inst.cwd, phase: inst.phase, tk: inst.tk, fp: inst.fp, instanceKeys: new Set(), dispatches: 0 });
+    const d = dirMap.get(key);
+    d.instanceKeys.add(inst.instance_key);
+    d.dispatches += inst.dispatches;
+  }
+
+  // phase 的团队形状 = 该 phase 内不同票号数 + 1(I-028 稳定团队制:团队规模 ≈ 模块数 + 1)
+  const phaseMap = new Map();
+  for (const inst of instances) {
+    if (!inst.tk) continue;
+    const key = [inst.cwd, inst.phase].join("\u0000");
+    if (!phaseMap.has(key)) phaseMap.set(key, { cwd: inst.cwd, phase: inst.phase, tks: new Set(), instances: 0, directionInstances: 0 });
+    const p = phaseMap.get(key);
+    p.tks.add(inst.tk);
+    p.instances += 1;
+    if (inst.fp) p.directionInstances += 1;
+  }
+  for (const p of phaseMap.values()) {
+    p.modules = p.tks.size;
+    p.teamShape = p.modules + 1;
+  }
+
+  const directions = [...dirMap.values()].map((d) => {
+    const p = phaseMap.get([d.cwd, d.phase].join("\u0000"));
+    return {
+      cwd: d.cwd, phase: d.phase, tk: d.tk, fp: d.fp,
+      instances: d.instanceKeys.size, dispatches: d.dispatches,
+      teamShape: { modules: p ? p.modules : 0, total: p ? p.teamShape : 0 },
+    };
+  }).sort((a, b) => b.instances - a.instances);
+
+  const phases = [...phaseMap.values()].sort((a, b) => (a.cwd + a.phase).localeCompare(b.cwd + b.phase));
+
+  // ② 跨实例重复读 vs 同实例内重复读:同一 target_path 被不同实例各读一次 = 跨实例;同一实例内读满 THRASH_MIN_READS 次 = 同实例内
+  const pathMap = new Map();
+  for (const rd of reads) {
+    if (!rd.instance_key) continue;              // 归不到实例的读不参与(不可归因就不硬算)
+    const key = [rd.cwd, rd.path].join("\u0000");
+    if (!pathMap.has(key)) pathMap.set(key, new Map());
+    const m = pathMap.get(key);
+    m.set(rd.instance_key, (m.get(rd.instance_key) ?? 0) + 1);
+  }
+  const crossInstance = [];
+  const withinInstance = [];
+  for (const [key, m] of pathMap) {
+    const cut = key.indexOf("\u0000");
+    const cwd = key.slice(0, cut), path = key.slice(cut + 1);
+    let total = 0; for (const c of m.values()) total += c;
+    if (m.size >= 2) crossInstance.push({ cwd, path, instances: m.size, reads: total });
+    for (const [ik, c] of m) if (c >= THRASH_MIN_READS) withinInstance.push({ cwd, path, instance_key: ik, reads: c });
+  }
+  crossInstance.sort((a, b) => b.instances - a.instances || b.reads - a.reads);
+  withinInstance.sort((a, b) => b.reads - a.reads);
+
+  // ③ 单票时长按实例归集:该票各实例的时长之和(每实例一段,不是整票一个窗口)
+  const ticketMap = new Map();
+  for (const inst of instances) {
+    const key = [inst.cwd, inst.tk].join("\u0000");
+    if (!ticketMap.has(key)) ticketMap.set(key, { cwd: inst.cwd, tk: inst.tk, phase: inst.phase, label: inst.tk || "(票号不可得)", parts: [] });
+    ticketMap.get(key).parts.push({ instance_key: inst.instance_key, ms: inst.durationMs, open: !!inst.open, src: inst.src });
+  }
+  const ticketDurations = [...ticketMap.values()].map((t) => {
+    const closed = t.parts.filter((p) => !p.open);
+    return {
+      cwd: t.cwd, tk: t.tk, phase: t.phase, label: t.label, parts: t.parts,
+      segments: t.parts.length,
+      totalMs: closed.reduce((s, p) => s + p.ms, 0),
+      open: t.parts.some((p) => p.open),
+      openMs: t.parts.filter((p) => p.open).reduce((s, p) => s + p.ms, 0),
+    };
+  }).sort((a, b) => b.totalMs - a.totalMs);
+
+  return {
+    rows: enriched.filter(Boolean),
+    instances,
+    directions,
+    phases,
+    crossInstance,
+    withinInstance,
+    ticketDurations,
+    observed: instances.filter((i) => i.src === INSTANCE_SRC.observed).length,
+    inferred: instances.filter((i) => i.src === INSTANCE_SRC.inferred).length,
+    unavailable: {
+      rows: unavailableRows,
+      instances: instances.filter((i) => !i.fp).length,
+    },
+  };
+}
+
+/**
+ * 实例身份与三个数的文本块(纯函数,空数据也照印 —— 标「不可得/暂无」而不是 0)。
+ *
+ * 三个数必须各自出现在输出里:①方向级实例数 vs 团队形状 ②跨实例重复读(与同实例内重复读分两栏)
+ * ③单票时长(按实例分段,**标「近似」** —— 本机没有实例结束信号)。
+ */
+export function renderInstanceOverview(inst) {
+  const d = inst && typeof inst === "object" ? inst : {
+    instances: [], directions: [], phases: [], crossInstance: [], withinInstance: [], ticketDurations: [],
+    observed: 0, inferred: 0, unavailable: { rows: 0, instances: 0 },
+  };
+  const mins = (ms) => `${Math.round((Number(ms) || 0) / 60000)}m`;
+  const L = ["  实例身份与三个数（观测面，不判红）:"];
+  L.push(`    · 实例归并: 观测 ${d.observed} 个 / 推断 ${d.inferred} 个 / 不可得 ${d.unavailable?.rows ?? 0} 行（方向键认不出 → 不进方向级计数）`);
+
+  // ① 方向级实例数 vs 团队形状
+  if (!d.directions.length) {
+    L.push("    · ① 方向级实例数 vs 团队形状: 暂无 —— 没有带方向键的派发行");
+  } else {
+    L.push("    · ① 方向级实例数 vs 团队形状（按 (cwd, phase, 票号, 方向) 归并后的实例键数;团队形状 = 该 phase 模块数 + 1）:");
+    for (const dir of d.directions) {
+      const over = dir.teamShape.total > 0 && dir.instances > dir.teamShape.total;
+      L.push(`      ${dir.cwd} · phase ${dir.phase || "(不可得)"} · 票 ${dir.tk || "(不可得)"} · 方向 ${dir.fp} → ${dir.instances} 个实例（团队形状 ${dir.teamShape.modules}+1=${dir.teamShape.total}${over ? " ← 超过形状" : ""}）`);
+    }
+  }
+
+  // ② 跨实例重复读 / 同实例内重复读:两栏分开,不混成一栏
+  L.push(`    · ② 跨实例重复读: ${d.crossInstance.length} 处（同一 target_path 被不同实例各读一次）;同实例内重复读: ${d.withinInstance.length} 处（同路径在同一实例内读≥${THRASH_MIN_READS} 次）—— 两栏分开`);
+  for (const c of d.crossInstance.slice(0, 5)) L.push(`      跨实例 ${c.instances} 个实例 × ${c.reads} 次  ${c.path}`);
+  for (const w of d.withinInstance.slice(0, 5)) L.push(`      同实例 ${w.reads}×  ${w.path}`);
+
+  // ③ 单票时长(按实例分段,近似)
+  if (!d.ticketDurations.length) {
+    L.push("    · ③ 单票时长（按实例分段）: 暂无 —— 没有带票号的派发行");
+  } else {
+    L.push("    · ③ 单票时长（按各实例分段归集,**近似** —— 本机没有实例结束信号,右界以「该实例的下一次派发」为准）:");
+    for (const t of d.ticketDurations) {
+      const parts = t.parts.map((p) => mins(p.ms) + (p.open ? "(进行中)" : "")).join(" + ");
+      L.push(`      票 ${t.label} @ ${t.cwd} → ${mins(t.totalMs)}（${t.segments} 段: ${parts}）[近似]`);
+    }
+  }
+
+  // 复用面(推断):方向级实例数 vs 团队形状 + 依据出处 —— 明确标「推断不是观测」
+  if (!d.phases.length) {
+    L.push("    · 复用面（推断）: 暂无 —— 没有带票号的 phase 可数");
+  } else {
+    for (const p of d.phases) {
+      L.push(`    · 复用面（推断）: ${p.cwd} phase ${p.phase || "(不可得)"} → 方向级实例 ${p.directionInstances} 个 vs 团队形状 ${p.modules}+1=${p.teamShape} —— 宿主无续接标记可见,这一行是推断不是观测（依据:复用走 task_append 不走 task 新开,无标记的派发按新实例计）`);
+    }
+  }
   return L;
 }
 

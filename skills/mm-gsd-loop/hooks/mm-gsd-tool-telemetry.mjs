@@ -8,6 +8,9 @@
 // 行 = {ts, cwd, tool, brief},brief 截 140;子代理行**另加独立字段** subagent_type 与
 // prompt_head(截 80)—— 组装顺序唯一(20-预审 F10):先组 brief,子代理行再加独立键,
 // 不折进 brief,否则角色与 prompt 头会丢。bash 时 brief 取命令头(grep/rg 计数落点)。
+// 42-02(REQ-87)起子代理行再加五个独立键:role / fp / tk / prompt_scan / instance_id ——
+// 派生口径单源住 hooks/hook-coverage.mjs(记录侧与统计侧共用一份归一化);派生输入是
+// **完整提示词**,截断只影响落库的可读字段,派生在截断之前做完。
 //
 // 宿主中立(I-034/#40):工具名比较一律小写归一(原生名各家不同 —— Claude/ZCode 是
 // Bash/Task,MiniMax Code 是 bash/task,matcher 又大小写敏感),参数键带宿主回退
@@ -65,6 +68,23 @@ process.stdin.on("end", () => {
       const src = ["resume", "continued", "renewed"].find((k) => ti[k] != null && ti[k] !== "");
       row.is_resume = Boolean(src);   // 来源键未观测到 → 恒 false,复用率由聚合层标不可得(34-F5)
       row.resume_src = src ?? "";     // 真出现了哪个键;空串 = 未观测到来源键
+      // 42-02(REQ-87):派生字段 —— 输入是**完整提示词**,不是上面那个 80 字窗口。
+      // 派生在截断之前做完:80 字窗口常被角色首段吃空,拿去算指纹会退化成常量(42-02 预审 B1)。
+      // 口径单源住 hooks/hook-coverage.mjs(记录侧与统计侧共用一份归一化,分两处写必然漂移)。
+      // 派生不出来(模块缺失/输入为空)就不写这个键 —— 不许写半截值(观测者不许有假数据)。
+      const prompt = s(ti.prompt);
+      const role = COV?.deriveRole?.(prompt) ?? "";
+      if (role) row.role = role;                                   // 角色声明段
+      const fp = COV?.deriveDirectionFingerprint?.(prompt, brief, row.subagent_type) ?? "";
+      if (fp) row.fp = fp;                                          // 方向指纹(不含角色)
+      const tk = COV?.deriveTicketKey?.(prompt, brief) ?? "";
+      if (tk) row.tk = tk;                                          // 票号键
+      const scan = COV?.derivePromptScan?.(prompt) ?? "";
+      if (scan) row.prompt_scan = scan;                             // 白名单声明窗口(前 300 字)
+      // 实例标识:只认宿主给的稳定键(agent_id/subagent_id),取不到就空。
+      // **不许拿 task_id 冒充**:复用走 task_append 会换 task_id,拿它当标识会把一次复用算成两个实例(I-036)。
+      const instId = s(ti.agent_id ?? ti.subagent_id);
+      if (instId) row.instance_id = instId;
     }
     const path = process.env.GSD_TOOL_TELEMETRY_PATH || join(homedir(), ".agents", "mm-gsd-tools.jsonl");
     try { if (statSync(path).size > 8 * 1024 * 1024) renameSync(path, path + ".old"); }

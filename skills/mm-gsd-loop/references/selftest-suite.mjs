@@ -28,7 +28,9 @@ import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, existsSync
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { aggregateByDay } from "./telemetry-view.mjs";
+import { aggregateByDay, computeInstanceIdentity, renderInstanceOverview, renderEfficiencyOverview, computeEfficiency } from "./telemetry-view.mjs";
+// 42-02(REQ-87):派生函数真调 —— 静态 import 摆在明面上,「用例手写注入 fp/tk」一眼可见
+import { deriveRole, derivePromptLine1, deriveTicketKey, derivePromptScan, deriveDirectionFingerprint } from "../hooks/hook-coverage.mjs";
 
 /** 造一组断言。返回的 st.bad 是失败条数 —— 调用方自己决定怎么汇报 */
 export function mkAssert() {
@@ -387,6 +389,114 @@ export function runTelemetryViewCases({ eqN, eqArr }) {
   rmSync(emptyDir, { recursive: true, force: true });
   eqN(res.status === 0 && res.stdout === marker && res.stderr === "" && left.length === 0, true, "遥测 import 无副作用");
   rmSync(fixtureDir, { recursive: true, force: true });
+
+  // ---- 42-02(REQ-87):派生函数(真调 derive*)+ 实例归并 + 三个数的判别用例 ----
+  // 反方向纪律:每条都有孪生(该红的不红 / 该不红的不红),不许只断言「不抛异常」。
+  // 夹具走注入的临时文件(mkdtemp + GSD_TOOL_TELEMETRY_PATH),**不碰真实 ~/.agents/mm-gsd-tools.jsonl**。
+  const ROLE_LINE = "你是 mm-gsd 的施工方,照 PLAN 施工,只做这一票:phase 42 的 42-02 遥测实例身份与三个数。";
+  const PROMPT_BODY = [
+    "- 仓库根:D:/workspace/gsd-monster/mm-gsd-core",
+    "- 你的票面(唯一权威的四件套):.planning/42-02-PLAN.md",
+    "- 方向:同一评审对象 + 同一打分口径(评审员按方向固定,I-036)",
+    "- 白名单理由:① 全新模块首次进场",
+    "- 施工纪律:不重做调研、不审批图纸;偏差记进 SUMMARY 并停下升级",
+    "- 验证:node skills/mm-gsd-loop/scripts/gsd-state-check.mjs --selfcheck",
+    "- 回报:改了哪些文件、实测提交号、SUMMARY 路径、验证命令与结果、偏差",
+  ].join("\n");
+  const PROMPT = ROLE_LINE + "\n\n" + PROMPT_BODY + "\n";
+  const fpFull = deriveDirectionFingerprint(PROMPT, "", "gsd-worker");
+  // ① 派生:角色段 / 首行 / 票号
+  eqN(deriveRole(PROMPT).includes("你是 mm-gsd 的施工方"), true, "42-02-d1 角色段取到派发提示词首段的角色声明");
+  eqN(derivePromptLine1(PROMPT) === ROLE_LINE, true, "42-02-d2 首行机械截取(白名单落点的锚)");
+  eqN(deriveTicketKey(PROMPT, "") === "42-02", true, "42-02-d3 票号抽到 42-02");
+  eqN(deriveTicketKey("这活没有票号", "") === "", true, "42-02-d4 票号抽不到返回空串(不许拿项目根冒充 phase)");
+  eqN(deriveTicketKey("今天 2026-12-10 的活", "") === "", true, "42-02-d5 ISO 日期不被抽成票号(否则 phase 串号)");
+  // ② 去掉角色首段后余下正文非空 —— 「80 字窗口被角色段吃空 → 指纹退化成常量」那个坑的防线
+  eqN(fpFull !== "", true, "42-02-d6 去掉角色首段后余下正文非空(指纹非空,没退化成常量)");
+  eqN(deriveDirectionFingerprint(ROLE_LINE, "", "gsd-worker") === "", true, "42-02-d6b 去掉角色首段后正文为空 → 指纹给空串,不给常量哈希");
+  // ③ 归一化:轮次标记与票号不进指纹
+  eqN(deriveDirectionFingerprint(PROMPT + "\n- 第 2 轮\n", "", "gsd-worker") === deriveDirectionFingerprint(PROMPT + "\n- 第 3 轮\n", "", "gsd-worker"), true, "42-02-d7 轮次标记去掉后同一方向的指纹相同");
+  eqN(deriveDirectionFingerprint(PROMPT.replace("42-02", "43-01"), "", "gsd-worker") === fpFull, true, "42-02-d8 票号不进指纹(票号是独立的分组键)");
+  // ④ 截断窗口不改变指纹:指纹是**全篇**算的,不是落库的 80 字窗口算的
+  eqN(deriveDirectionFingerprint(PROMPT.slice(0, 80), "", "gsd-worker") !== fpFull, true, "42-02-d9 用 80 字窗口算会得到不同指纹 ⇒ 实现没把窗口当输入");
+  const stored80 = { prompt_head: PROMPT.slice(0, 80), fp: deriveDirectionFingerprint(PROMPT, "", "gsd-worker") };
+  const stored300 = { prompt_head: PROMPT.slice(0, 300), fp: deriveDirectionFingerprint(PROMPT, "", "gsd-worker") };
+  eqN(stored80.fp === stored300.fp && stored80.fp === fpFull, true, "42-02-d9b 落库窗口从 80 改成 300,指纹不变(派生在截断之前做完)");
+  // ⑤ 白名单声明窗口
+  eqN(derivePromptScan(PROMPT).length === 300, true, "42-02-d10 白名单窗口 = 前 300 字");
+  eqN(derivePromptScan(PROMPT).includes("白名单理由"), true, "42-02-d11 白名单声明落在 prompt_scan 窗口内(写到后面就认不出)");
+  // ⑥ hook 真跑一遍:五个新独立键 + 截断口径不变 + 34-02 语义没动
+  const hookPath = join(dirname(fileURLToPath(import.meta.url)), "..", "hooks", "mm-gsd-tool-telemetry.mjs");
+  const hookTmp = mkdtempSync(join(tmpdir(), "mm-gsd-hook-t42-"));
+  const hookLog = join(hookTmp, "tools.jsonl");
+  const hookPayload = {
+    tool_name: "Task", cwd: PROJECT_ROOT,
+    tool_input: { subagent_type: "gsd-worker", prompt: PROMPT, description: "42-02 遥测实例身份与三个数", agent_id: "inst-abc" },
+  };
+  execFileSync(process.execPath, [hookPath], {
+    input: JSON.stringify(hookPayload), encoding: "utf8",
+    env: { ...process.env, GSD_TOOL_TELEMETRY: "1", GSD_TOOL_TELEMETRY_PATH: hookLog },
+  });
+  const hookRow = JSON.parse(readFileSync(hookLog, "utf8").trim());
+  eqN(String(hookRow.role ?? "").includes("你是 mm-gsd 的施工方"), true, "42-02-h1 子代理行带 role(独立键,不折进 brief)");
+  eqN(hookRow.fp === fpFull, true, "42-02-h2 子代理行带 fp,且与 derive* 同源同值");
+  eqN(hookRow.tk === "42-02", true, "42-02-h3 子代理行带 tk");
+  eqN(String(hookRow.prompt_scan ?? "").length === 300 && String(hookRow.prompt_scan).includes("白名单理由"), true, "42-02-h4 子代理行带 prompt_scan(前 300 字,含白名单声明)");
+  eqN(hookRow.instance_id === "inst-abc", true, "42-02-h5 子代理行带 instance_id(宿主给的稳定标识)");
+  eqN(String(hookRow.prompt_head ?? "").length === 80 && hookRow.prompt_head !== hookRow.prompt_scan, true, "42-02-h6 prompt_head 仍截 80(可读字段口径不变),派生在截断之前做完");
+  eqN(hookRow.is_resume === false && hookRow.resume_src === "", true, "42-02-h7 is_resume/resume_src 语义一个字没改(34-02 既定口径)");
+  rmSync(hookTmp, { recursive: true, force: true });
+  // ⑦ 实例归并与三个数(夹具写进临时文件再读回,不读真实日志)
+  const mergeTmp = mkdtempSync(join(tmpdir(), "mm-gsd-inst-42-"));
+  const mergeFile = join(mergeTmp, "tools.jsonl");
+  const trow = (min, o) => ({ ts: new Date(Date.UTC(2026, 0, 5, 10, min)).toISOString(), cwd: PROJECT_ROOT, ...o });
+  const writeRows = (rs) => {
+    writeFileSync(mergeFile, rs.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    return readFileSync(mergeFile, "utf8").split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+  };
+  const a = computeInstanceIdentity(writeRows([trow(0, { tool: "Task", fp: "fp-a", tk: "42-02" }), trow(10, { tool: "Task", fp: "fp-a", tk: "42-02" })]));
+  eqN(a.instances.length === 2 && a.inferred === 2 && a.directions[0].instances === 2, true, "42-02-m1 同 (cwd,fp) 两条无标记行 → 实例数 2、src 推断");
+  const b = computeInstanceIdentity(writeRows([trow(0, { tool: "Task", fp: "fp-a", tk: "42-02", instance_id: "i-1" }), trow(10, { tool: "Task", fp: "fp-a", tk: "42-02", instance_id: "i-1" })]));
+  eqN(b.instances.length === 1 && b.observed === 1 && b.directions[0].instances === 1, true, "42-02-m2 两条同 instance_id → 归并成 1 个实例、src 观测");
+  const c = computeInstanceIdentity(writeRows([trow(0, { tool: "Task", fp: "fp-a", tk: "42-02" }), trow(10, { tool: "Task", fp: "fp-a", tk: "42-02", resume_src: "resume" })]));
+  eqN(c.instances.length === 1 && c.observed === 1, true, "42-02-m3 带 resume_src 的行归并进本组未闭合实例 → 实例数 1、src 观测");
+  eqN(c.rows.map((r) => r.instance_src).join(",") === "推断,观测", true, "42-02-m3b 同方向两行可分:一行观测、一行推断");
+  const dd = computeInstanceIdentity(writeRows([trow(0, { tool: "Task", tk: "42-02" })]));
+  eqN(dd.unavailable.rows === 1 && dd.directions.length === 0, true, "42-02-m4 缺 fp 的行 → 不可得 +1 且不进方向级计数");
+  const e = computeInstanceIdentity(writeRows([
+    trow(0, { tool: "Task", fp: "fp-a", tk: "42-02" }),
+    trow(5, { tool: "Read", target_path: "/p/a.md" }),
+    trow(10, { tool: "Task", fp: "fp-a", tk: "42-02" }),
+    trow(15, { tool: "Read", target_path: "/p/a.md" }),
+  ]));
+  eqN(e.crossInstance.length === 1 && e.crossInstance[0].instances === 2 && e.withinInstance.length === 0, true, "42-02-m5 同一 target_path 被两个实例各读一次 → 跨实例重复读 1、同实例内重复读 0");
+  const e2 = computeInstanceIdentity(writeRows([
+    trow(0, { tool: "Task", fp: "fp-a", tk: "42-02" }),
+    trow(5, { tool: "Read", target_path: "/p/b.md" }),
+    trow(6, { tool: "Read", target_path: "/p/b.md" }),
+    trow(7, { tool: "Read", target_path: "/p/b.md" }),
+  ]));
+  eqN(e2.crossInstance.length === 0 && e2.withinInstance.length === 1 && e2.withinInstance[0].reads === 3, true, "42-02-m5b 反方向:同实例内读满 3 次 → 同实例内重复读 1、跨实例 0(两栏不混)");
+  const f = computeInstanceIdentity(writeRows([
+    trow(0, { tool: "Task", fp: "fp-a", tk: "42-02", instance_id: "i-1" }),
+    trow(10, { tool: "Task", fp: "fp-a", tk: "42-02", instance_id: "i-1" }),
+    trow(30, { tool: "Task", fp: "fp-a", tk: "42-02" }),
+  ]));
+  const ft = f.ticketDurations[0];
+  eqN(ft.segments === 2, true, "42-02-m6 同 tk 的三行 → 时长按实例分两段(不是整票一个窗口)");
+  eqN(ft.totalMs === 30 * 60000, true, "42-02-m6b 单票时长 = 各实例时长之和(闭段 30m;进行中的那段单列,不混进合计)");
+  eqN(f.instances[0].phase === "42", true, "42-02-m7 phase 键取票号 tk 的前两位");
+  const g = computeInstanceIdentity(writeRows([trow(0, { tool: "Task", fp: "fp-a" })]));
+  eqN(g.instances[0].phase === "" && g.phases.length === 0, true, "42-02-m7b tk 空 → phase 也空(不许拿项目根冒充 phase)");
+  const h = computeInstanceIdentity(writeRows([trow(0, { tool: "Task", fp: "fp-a", tk: "42-01" }), trow(1, { tool: "Task", fp: "fp-b", tk: "42-02" })]));
+  eqN(h.phases[0].modules === 2 && h.phases[0].teamShape === 3, true, "42-02-m8 团队形状 = 该 phase 模块数 + 1");
+  const eff = computeEfficiency(writeRows([trow(0, { tool: "Task", fp: "fp-a", tk: "42-02" })]));
+  eqN(eff.reuseRate === null, true, "42-02-m9 复用率取不到仍是 null(不可得),没被本票改成 0%");
+  eqN(renderEfficiencyOverview(eff).some((l) => l.includes("不可得")), true, "42-02-m9b 呈现层把复用率标「不可得」");
+  const view = renderInstanceOverview(f).join("\n");
+  eqN(["① 方向级实例数", "② 跨实例重复读", "③ 单票时长", "复用面（推断）", "近似"].every((k) => view.includes(k)), true, "42-02-m10 三个数 + 复用面(推断) + 「近似」标注都出现在遥测视图里");
+  eqN(view.includes("推断不是观测"), true, "42-02-m10b 复用面那行标明是推断不是观测");
+  rmSync(mergeTmp, { recursive: true, force: true });
 }
 
 /** 核心边界门用例组(28-04,R-28):脏树/净树/无包树/包内豁免真调 checkCoreBoundary;夹具只用假包名 */
