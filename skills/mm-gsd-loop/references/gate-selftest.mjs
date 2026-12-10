@@ -22,7 +22,7 @@ const CHECKER = fileURLToPath(new URL("../scripts/gsd-state-check.mjs", import.m
 
 /** 跑一遍自测,返回失败条数 */
 // 断言总数基线(phase 30 T3;38-R1 +22;39-R1 +27;38-R2 +12 双布局孪生断言;40-02 +11 SPEC/TICKETS 三态孪生;40-05 +15 spec 契约门孪生;40-R1 +3 三条缺口回归断言;40-R2 +2 US 文案与门⑤ 指名断言;41-01 +2 stage/commit 对 gitignore 路径跳过断言;41-02 +7 sequencing 阶段序门断言;ISSUE-009 +5 人工项中文标题孪生;I-031/032/033/034 +19 hook 覆盖单源断言;I-029 +7(I-029① 缺节红样例 3 条 + I-029② stage/commit 假成功 4 条);I-035 +8 deferred 认领未摘除 F17 断言;I-038/040/041 +10 阶段判据连线门孪生;I-039 +3 缺 frontmatter 端到端;42-02 +36 遥测实例身份与三个数(派生函数 13 + hook 五个新键 7 + 实例归并/三个数 16);42-03 +26 复用纪律判红(观测档违规 4 + 白名单① 3 + 白名单② 3 + 白名单③ 3 + 推断档 3 + 不可得 2 + 团队形状 2 + cwd 分组 1 + 端到端退出码 4 + 红项文本指名 1))):与 --selfcheck 的总断言数一致;有意增删断言时人工 bump。
-const SELFTEST_CASES_TOTAL = 732;  // 42-06 补 2 条(入口的公共区 hook 刷新按 manifest 走)
+const SELFTEST_CASES_TOTAL = 734;  // 42-06 再补 2 条(刷新源=已安装技能 / install+update 三处都刷)  // 42-06 补 2 条(入口的公共区 hook 刷新按 manifest 走)
 
 export function runSelfTest(splitDeps) {
   const { eq, eqN, eqArr, st } = mkAssert();

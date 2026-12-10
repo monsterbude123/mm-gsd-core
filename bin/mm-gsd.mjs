@@ -125,7 +125,7 @@ ${C.d}装完就能用:在项目里让 agent 调用 mm-gsd-discuss / plan / exec 
 }
 
 // ---- install ----
-function install() {
+async function install() {
   const local = has("--local");
   const target = has("--dir") ? resolve(val("--dir")) : local ? join(process.cwd(), ".agents", "skills") : join(HOME, ".agents", "skills");
   const uninstall = has("--uninstall");
@@ -206,6 +206,13 @@ function install() {
     log(`\n  ${C.d}要装宿主 hook(危险 git 拦截 + 工具遥测,环境级),加 --hooks${C.x}`);
   }
 
+  // 公共区 hook 文件:必须与**已安装的技能**一致(源是 target,不是正在跑的包)——
+  // 否则用户机器上「技能是新版、公共区 lib 停在旧版」的状态永远修不掉,而且不报错。
+  if (!local && !has("--dir")) {
+    const r = await refreshPublicHooks(target);
+    log(`  ${C.g}+${C.x} 公共区 hook 文件已按已安装技能刷新 ${r.copied} 个 → ${r.dir}(含 lib;hook 配置不动;要接线用 install --hooks)`);
+  }
+
   head("接下来");
   log(`  1. 检查:node ${join(target, "mm-gsd-loop", "scripts", "gsd-state-check.mjs")} --check`);
   log('  2. 在项目里冷启动:同上命令加 --init "<项目目标>"');
@@ -264,19 +271,19 @@ function fetchPublished(version) {
 // 它就拿不到新增的派生函数 -> 派生字段一个都不写、而且按设计静默降级(异常 exit 0)
 // -> 用户机器上「实例身份」这一档永远不可得,判红路径不可达,且没有任何报错。
 // role=project 的那一份(项目级提交前检查)走动作 3,不进公共区。
-async function refreshPublicHooks(skillsSrc) {
+async function refreshPublicHooks(target) {
   const dir = join(HOME, ".agents", "hooks");
   mkdirSync(dir, { recursive: true });
   let HOOK_FILES = [];
   try {
-    ({ HOOK_FILES } = await import(pathToFileURL(join(skillsSrc, "mm-gsd-loop", "hooks", "hook-coverage.mjs")).href));
+    ({ HOOK_FILES } = await import(pathToFileURL(join(target, "mm-gsd-loop", "hooks", "hook-coverage.mjs")).href));
   } catch {
     return { dir, copied: 0, skipped: 0 };
   }
   let copied = 0, skipped = 0;
   for (const entry of HOOK_FILES) {
     if (entry.role === "project") { skipped++; continue; }
-    const src = join(skillsSrc, "mm-gsd-loop", "hooks", entry.file);
+    const src = join(target, "mm-gsd-loop", "hooks", entry.file);
     if (!existsSync(src)) { skipped++; continue; }
     cpSync(src, join(dir, entry.file));
     copied++;
@@ -321,6 +328,12 @@ async function update() {
   const installed = (() => {
     try { return JSON.parse(readFileSync(join(target, MANIFEST), "utf8")).version || null; } catch { return null; }
   })();
+  // 跳过/不降级之前也要刷公共区:「技能已是最新、公共区 lib 停在旧版」正是要修的状态,
+  // 而这条分支恰好不拷贝技能 —— 刷在拷贝之后就够不到它了。
+  if (!local && !has("--dir")) {
+    const r0 = await refreshPublicHooks(target);
+    log(`  ${C.g}+${C.x} 公共区 hook 文件已按已安装技能刷新 ${r0.copied} 个 → ${r0.dir}(含 lib;hook 配置不动)`);
+  }
   if (pickCoverAction(installed, version) === "skip") {
     warn(`已装的是 ${installed},比要盖的 ${version} 新 —— 不降级,原样保留`);
     ok(`当前这份 mm-gsd(${VERSION})比已装的旧 —— 先刷新 mm-gsd 本身(npm i -g mm-gsd-core),再跑一次 update`);
@@ -344,12 +357,6 @@ async function update() {
     writeFileSync(join(target, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
     ok(`${names.length} 个技能已覆盖`);
 
-    // 1.5) 公共区 hook 文件刷新:与 install 同一条路径(清单单源、含 lib)——
-    //      遥测 hook import 的 hook-coverage.mjs 若停在旧版,派生字段静默不写,判红路径不可达。
-    if (!local && !has("--dir")) {
-      const r = await refreshPublicHooks(skillsSrc);
-      log(`  ${C.g}+${C.x} 公共区 hook 文件已刷新 ${r.copied} 个 → ${r.dir}(含 lib;hook 配置不动)`);
-    }
 
     // 2) 宿主指针卡:无条件覆盖 mm-gsd 自己的卡。卡是生成物(读 SKILL.md 现拼),不比对指纹。
     //    宿主清单用包内 HOSTS(单一真相源);目录存在才写,不硬造目录结构。--local/--dir 只更新技能。
@@ -478,7 +485,7 @@ function check() {
 }
 
 const cmd = argv[0];
-if (!cmd || cmd === "install") process.exit(install());
+if (!cmd || cmd === "install") process.exit(await install());
 if (cmd === "doctor" || cmd === "--check" && argv.length === 1) process.exit(doctor());
 if (cmd === "update") process.exit(await update());
 // 可选包分派(28-01):包自己声明自己 —— 目录 mm-gsd-* + SKILL.md frontmatter entry:。

@@ -74,6 +74,13 @@ export function runHookCoverageCases(t) {
     "入口:公共区 hook 刷新不再硬编码文件列表(必须按 manifest 的 HOOK_FILES 走,含 role=lib 那一份)");
   eqN(/HOOK_FILES/.test(entrySrc) && /refreshPublicHooks/.test(entrySrc), true,
     "入口:公共区 hook 刷新走 manifest 的 HOOK_FILES,install 与 update 两条路共用同一处");
+  // 刷新的源必须是**已安装的技能**(target),不是正在跑的包:跳过更新的那条路上没有拷贝,
+  // 刷正在跑的包等于把旧版 lib 又刷回去。而跳过分支也必须刷(那正是「技能最新、lib 旧」的状态)。
+  eqN(/refreshPublicHooks\(target\)/.test(entrySrc), true,
+    "入口:刷新的源是已安装技能(target)而不是正在跑的包(跳过更新的那条路上没有拷贝)");
+  eqN((entrySrc.match(/refreshPublicHooks\(/g) || []).length >= 3,
+    true,
+    "入口:install 与 update(早刷 + 拷贝后刷)都调公共区刷新,跳过更新的那条路也刷得到");
   eqN(HOSTS.minimax?.hook, "minimax", "HOSTS:minimax 有 hook 形态(不再 hook:null 跳过)");
   eqN(HOSTS.minimax?.config, ".minimax/hooks.json", "HOSTS:minimax 的 hooks 配置指向 .minimax/hooks.json");
 
