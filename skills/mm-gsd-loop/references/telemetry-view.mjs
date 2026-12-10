@@ -751,7 +751,7 @@ export function renderReuseJudge(j) {
     L.push(`    · 疑似 ${d.suspected.length} 条(只报数,不判红,不影响退出码):`);
     for (const s of d.suspected) {
       const head = s.kind === "phase"
-        ? `${s.cwd} · phase ${s.phase || "(不可得)"} · 票 ${s.tk || "(不可得)"} · 方向 ${s.fp || "(不可得)"} → ${s.instances} 个(推断)实例 > 团队形状 ${s.modules}+1=${s.teamShape}`
+        ? `${s.cwd} · phase ${s.phase || "(不可得)"} · 票 ${s.tk || "(不可得)"} · 方向 ${s.fp || "(不可得)"} → ${s.instances} 个实例 > 团队形状 ${s.modules}+1=${s.teamShape}(本档=推断,实例数含观测档实例)`
         : `${s.cwd} · phase ${s.phase || "(不可得)"} · 票 ${s.tk || "(不可得)"} · 方向 ${s.fp || "(不可得)"} → ${s.dispatches} 次派发 / ${s.instances} 个(推断)实例`;
       L.push(`      ? [${s.kind === "phase" ? "phase 超团队形状" : "同向多实例"}] ${head}`);
       L.push(`        档位:${s.tier} · 依据:${s.evidence}`);
