@@ -202,6 +202,51 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
   const stateFmForPlan = existsSync(P("STATE.md")) ? (frontmatter(P("STATE.md")) ?? {}) : {};
   warnInvalidStateTier(stateFmForPlan, w);
   let skippedDone = 0;
+
+  /**
+   * phase 级收敛工件的**票集对账**(42-06):工件声称盖的票 vs phase 现在实际存在的票。
+   * 口径 =「盖住所有需要预审的票」= tier ≥ L3(与既有豁免口径一致:L1/L2 票都免 phase 级收敛,
+   * 所以 L2 票不在工件票集里**不算缺** —— 否则后加的 L2 票会把 phase 自己关死)。
+   *   · 少了要预审的票 → 判红(后加的票不许搭既有工件的便车);
+   *   · 工件写了 phase 里已不存在的票 → 判红;
+   *   · 点修票(NN-Rk)走点修轻量预审,不在 phase 收敛的票集里。
+   * 工件没声明 tickets 字段 → 整个对账跳过(缺字段只是「没声称覆盖票集」,不是「不在场」——
+   * 在场判据一个字不动,否则仓内既有 15 份旧工件的取代关系会被一次翻掉)。
+   */
+  const convReconcileCache = new Map();
+  function reconcileConvergenceTickets({ conv, phase, e }) {
+    const claimed = conv?.tickets ?? [];
+    if (!claimed.length) return;
+    let plans = convReconcileCache.get(phase);
+    if (!plans) {
+      plans = [];
+      for (const rel of listPlanFiles(P("."))) {
+        const base = rel.split(/[\\/]/).pop();
+        if (!base.startsWith(phase + "-") || !base.endsWith("-PLAN.md")) continue;
+        plans.push({ id: base.replace(/-PLAN\.md$/, ""), rel });
+      }
+      convReconcileCache.set(phase, plans);
+    }
+    const existing = new Set(plans.map((p) => p.id));
+    const ghosts = claimed.filter((t) => !existing.has(t));
+    const need = plans.filter((p) => {
+      if (/^\d{2}-R\d+$/.test(p.id)) return false;               // 点修票:轻量预审
+      const fm = frontmatter(resolve(p.rel)) ?? {};
+      return ROUTE_TIERS[effectiveTier(fm, stateFmForPlan).tier] >= ROUTE_TIERS.L3;
+    });
+    const missing = need.filter((p) => !claimed.includes(p.id)).map((p) => p.id);
+    if (!missing.length && !ghosts.length) return;
+    const ctx = `工件盖了 ${claimed.join("/")};phase 现在有 ${plans.map((p) => p.id).join("/") || "(无)"}`;
+    if (missing.length) {
+      e(`[REVIEW-CONVERGENCE] phase ${phase} 的收敛工件没盖住所有要预审的票(${ctx})—— 没盖住:${missing.join("/")}(tier ≥ L3 才需要预审);后加的票不许搭既有工件的便车`,
+        "补审这些票并更新工件的 tickets: 字段;或把它们的 tier 降到 L2/L1(按票自己的形状定档)");
+    }
+    if (ghosts.length) {
+      e(`[REVIEW-CONVERGENCE] phase ${phase} 的收敛工件写了 phase 里不存在的票(${ctx})—— 多余:${ghosts.join("/")}`,
+        "把工件的 tickets: 字段改成 phase 实际有的票(票集与实际票集对不上,门禁无从对账)");
+    }
+  }
+
   for (const rel of targets) {
     const path = resolve(rel);
     // ISSUE-005:解析后的目标 ≠ 用户给的路径时必须回显解析结果 —— 原样路径可能没错
@@ -253,7 +298,10 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
       } else if (Number(convPhase) >= pr.PHASE_CONVERGENCE_REQUIRED_FROM && unclosedSamePhase >= 2 && ROUTE_TIERS[et.tier] >= ROUTE_TIERS.L3) {
         e(`[REVIEW-CONVERGENCE] phase ${convPhase} 缺 phase 级预审收敛工件(<${convPhase}-REVIEW-CONVERGENCE.md>)—— ${pr.PHASE_CONVERGENCE_REQUIRED_FROM} 起 ${unclosedSamePhase} 张未收口票按 phase 一次预审(一个预算一份清单)`, "预审结论落盘为 phase 级收敛工件(round/new_judgment/open_judgment)再跑本命令");
       }
-      const rr = pr.checkPlanReady({ planPath: path }, { superseded, phaseDir: dirname(path), phase: convPhase });
+      const rr = pr.checkPlanReady({ planPath: path }, { superseded, phaseDir: dirname(path), phase: convPhase, convergence: conv });
+      // 票集对账(42-06):收敛工件声称盖的票 vs phase 现在实际存在的票。
+      // 工件没声明 tickets 字段 → 不对账(缺字段只是「没声称覆盖票集」,不是「不在场」——在场判据不动)。
+      if (superseded) reconcileConvergenceTickets({ conv, phase: convPhase, e });
       review.push({ name, state: rr.state });
       for (const c of rr.classified ?? []) w(`(${name.replace(/-PLAN\.md$/, "")}) ${c}`, "机器可判发现已下沉机器层,不计入 blocker 拦工(R-25)");
       for (const p of rr.problems) reviewErrs.push({ message: p.msg, fix: p.fix });
@@ -464,7 +512,12 @@ if (process.argv.includes("--plan") || PLAN_CHECK) {
           if (n !== name && n.startsWith(phaseNo + "-") && n.endsWith("-PLAN.md")) siblings.push(readFileSync(join(dirname(path), n), "utf8"));
         }
       } catch { /* 目录读不到就没有兄弟证据 */ }
-      const gr = checkPlanQuality(txt, { contextText, reqText, baseline, planId, siblings });
+      // 抬档刹车(42-06)只对「本 phase 还没有 phase 级收敛工件」的 phase 生效(新 phase):
+      // 已有收敛工件的 phase 里那些 L3 声明记录的是那些票**实际经过的过程**(冷预审已发生),
+      // 追溯改档等于篡改历史 —— 那类 phase 只出提示,不判红(判据在 plan-review-gate.mjs)。
+      const { readPhaseConvergence } = await import("../references/plan-ready.mjs");
+      const phaseHasConvergence = readPhaseConvergence(dirname(path), phaseNo).present;
+      const gr = checkPlanQuality(txt, { contextText, reqText, baseline, planId, siblings, phaseHasConvergence });
       for (const p of gr.problems)
         p.severity === "advisory"
           ? w("[" + p.family + "] (" + planId + ") " + p.msg, "advisory 不拦 —— 人判断题留给预审(F3 按设计)")

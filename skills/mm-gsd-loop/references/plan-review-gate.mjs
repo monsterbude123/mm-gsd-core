@@ -11,8 +11,9 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { parseFrontmatterRaw } from "./ssot.mjs";
+import { parseFrontmatterRaw, normalizeTier } from "./ssot.mjs";
 import { depsFromPlanText } from "./worktree-view.mjs";
+import { ROUTE_TIERS } from "./agent-routing.mjs";
 
 const CODE_PATH = /\.(?:mjs|cjs|js|ts|mts|json|md|ya?ml|html|css|txt)$/;
 // A repo-level command already covers every deliverable, so it is not evidence of a blind verify.
@@ -851,6 +852,110 @@ function checkDeferredClaimed(tasks, ctx, problems) {
   }
 }
 
+// ---- 抬档刹车(42-06):档位是票的性质,不是 phase 的标签 ----
+// 两条判据,阈值只取一处:agent-routing.mjs 的 ROUTE_TIERS(别处再抄一份数字就会漂 ——
+// 同一事实只维护一处)。**不用「形状预算表」**:ROUTE_TIERS 的判据是 {filesMax, risk} 精确相等,
+// 而 risk 不是机器可读字段 —— 拿它当升档刹车会得到一张无处取值的表。
+//   ① 文件数超 L1/L2 预算的票**自己声明**了 L1/L2 → 形状已经出了它自称的那一档 → 判红;
+//   ② 票**自己声明** L3 → 正文必须有一行「升级理由」(跨多域/不可逆/高风险/并行 四选一 + 一句为什么)——
+//      升级理由是**在场可查**的一行,机器只查它在不在场,值仍由人负责(散文里的风险分不是机器可读字段)。
+// 只对「本 phase 还没有 phase 级收敛工件」的 phase 生效(新 phase):已有收敛工件的 phase 里那些
+// L3 声明记录的是那些票**实际经过的过程**(冷预审已发生)—— 追溯改档等于篡改历史,那类 phase
+// 只出提示(advisory),不判红。判红文案分清这两种情况。
+// 没声明 tier 的票不判:它继承项目缺省(既有 fail-closed 语义),不是「票自己加冕」。
+export const TIER_BRAKE_FAMILY = "tier-brake";
+// L1/L2 的文件预算:阈值唯一住 ROUTE_TIERS 的 when.filesMax(不另立阈值表)
+const LIGHT_FILE_BUDGET = Math.max(
+  ...ROUTE_TIERS.filter((t) => t.id === "L1" || t.id === "L2").map((t) => t.when?.filesMax ?? Infinity),
+);
+// 升级理由四选一(机器只查在场,值由人负责)
+const UPGRADE_REASONS = ["跨多域", "跨域", "不可逆", "高风险", "并行"];
+
+/** PLAN frontmatter 的 files_modified 清单(块状列表与内联列表都认) */
+function frontmatterFiles(text) {
+  const m = String(text ?? "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!m) return [];
+  const out = [];
+  let inList = false;
+  for (const line of m[1].split(/\r?\n/)) {
+    if (inList) {
+      const li = line.match(/^\s+-\s*(.+?)\s*$/);
+      if (li) { out.push(li[1].replace(/^["']|["']$/g, "")); continue; }
+      inList = false;
+    }
+    const kv = line.match(/^files_modified:\s*(.*)$/i);
+    if (!kv) continue;
+    const inline = kv[1].trim();
+    if (inline.startsWith("[")) {
+      out.push(...inline.replace(/^\[|\]$/g, "").split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean));
+      continue;
+    }
+    inList = true;
+  }
+  return out;
+}
+
+/** 正文(去掉 frontmatter)—— 升级理由是散文,只可能在正文里 */
+function bodyText(text) {
+  const s = String(text ?? "");
+  const m = s.match(/^---\r?\n[\s\S]*?\r?\n---/);
+  return m ? s.slice(m[0].length) : s;
+}
+
+/** 正文里有没有「升级理由」一行(理由四选一 + 一句为什么) */
+function upgradeReasonFound(body) {
+  for (const line of String(body ?? "").split(/\r?\n/)) {
+    const at = line.indexOf("升级理由");
+    if (at < 0) continue;
+    // 标签位置:得在行首附近、且后面跟冒号 —— 它是**字段**,不是行文里提到的一个词。
+    // (否则「本票要在正文写一行升级理由」这种描述性句子也能冒充理由本身,门就没牙了。)
+    if (at > 12) continue;
+    const rest = line.slice(at + "升级理由".length);
+    if (!/^\s*(?:\*\*|__)?\s*[:：]/.test(rest)) continue;
+    const hit = UPGRADE_REASONS.find((w) => rest.includes(w));
+    if (!hit) continue;
+    const tail = rest.replace(hit, "").replace(/[\s:：,，。、;；\-—·「」『』()（）]/g, "");
+    if (tail.length >= 4) return true;   // 写了一句为什么(不只是四个词本身)
+  }
+  return false;
+}
+
+function checkTierBrake(planText, problems, ctx) {
+  // 信号必须显式给:true = 本 phase 已有收敛工件(不追溯);false = 新 phase(刹车生效)。
+  // 没给 → 判不了不猜(别的调用方不背这条:基线族缺锚点时也是跳过,不猜)。
+  const hasConv = ctx.phaseHasConvergence;
+  if (typeof hasConv !== "boolean") return;
+  const fm = parseFrontmatterRaw(planText) ?? {};
+  const tier = normalizeTier(fm.tier);        // 声明档(缺省/非法 → null:不是「票自己声明的」)
+  const files = frontmatterFiles(planText);
+  const planId = ctx.planId ?? "";
+  const tooLight = tier !== null && tier !== "L3" && files.length > LIGHT_FILE_BUDGET;
+  const noReason = tier === "L3" && !upgradeReasonFound(bodyText(planText));
+  if (!tooLight && !noReason) return;
+  if (hasConv) {
+    problems.push({
+      family: TIER_BRAKE_FAMILY,
+      severity: "advisory",
+      msg: `${planId}: 本 phase 已有 phase 级收敛工件 → 抬档刹车不追溯(${tooLight ? `自称 ${tier} 但文件数 ${files.length} 超 L1/L2 预算 ${LIGHT_FILE_BUDGET}` : "自称 L3 但正文没有升级理由一行"})—— 既有声明记录的是那些票实际经过的过程`,
+    });
+    return;
+  }
+  if (tooLight) {
+    problems.push({
+      family: TIER_BRAKE_FAMILY,
+      severity: "blocker",
+      msg: `${planId}: 文件数 ${files.length} 超 L1/L2 预算 ${LIGHT_FILE_BUDGET},却自称 tier=${tier} —— 形状已经出了它自称的那一档:要么改声明 L3 并写一行升级理由,要么把票拆小`,
+    });
+  }
+  if (noReason) {
+    problems.push({
+      family: TIER_BRAKE_FAMILY,
+      severity: "blocker",
+      msg: `${planId}: 自称 tier=L3 但正文没有「升级理由」一行(跨多域 / 不可逆 / 高风险 / 并行 四选一 + 一句为什么)—— 机器只查这行在场,值由人负责`,
+    });
+  }
+}
+
 export function checkPlanQuality(planText, ctx = {}) {
   const { lines, tasks } = parsePlan(planText);
   ctx = { ...ctx, planText };
@@ -871,6 +976,7 @@ export function checkPlanQuality(planText, ctx = {}) {
   checkExitCodeAdjacency(tasks, problems);
   checkSequencing(planText, ctx, problems);
   checkDeferredClaimed(tasks, ctx, problems);
+  checkTierBrake(planText, problems, ctx);
   return { problems, tasks: tasks.length };
 }
 

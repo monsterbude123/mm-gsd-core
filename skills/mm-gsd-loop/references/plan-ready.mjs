@@ -26,6 +26,11 @@ export const MACHINE_SIGNS = /(零匹配|自证|数错|二次解析|捕获邻接
  * **形状不合的工件不算在场**(缺 round 或 new_judgment):否则一个空的或半截的文件
  * 就能让整个 phase 的「缺票级预审工件」不再报 —— 取代只免「缺」,不免「坏」。
  * 判据与 mmc 侧活检同口径(tools/mmc.mjs 的 check-review-convergence 也要求 round+new_judgment)。
+ *
+ * 42-06 起多读三样(**在场判据一个字不动** —— 缺字段只是「没声称/没记录」,不是「不在场」):
+ *   · `tickets:`  —— 工件声称盖住的票集(票集对账在检查器的 --plan-check 路径做);
+ *   · `budget:`   —— 声明预算(来自 harness / Task 配置,不在仓内);
+ *   · `usage:`    —— 实际用量(调用数 / 分钟数)。超预算由 checkPlanReady 判红。
  */
 export function readPhaseConvergence(planDir, phase) {
   const out = { present: false, rounds: [], stalled: false, latest: null };
@@ -50,12 +55,23 @@ export function readPhaseConvergence(planDir, phase) {
       new_judgment: Number(nm[1]),
       open_judgment: Number(fm.open_judgment ?? 0) || 0,
       status: String(fm.status ?? ""),
+      // 票集字段名沿用工件里的 `tickets:`(不另起名 —— 同一事实两个来源会让门禁无从对账)
+      tickets: String(fm.tickets ?? "").split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
+      // 预算/用量:字段「在不在」与「读不读得出数」是两回事,分开记(旧工件没有这两个字段 → 都在场、也不判)
+      budgetRaw: String(fm.budget ?? ""),
+      usageRaw: String(fm.usage ?? ""),
+      budget: parseUsageField(fm.budget),
+      usage: parseUsageField(fm.usage),
+      hasUnverifiedList: /未核实项/.test(raw),
     });
   }
   if (!out.rounds.length) return out;
   out.present = true;
   out.rounds.sort((a, b) => a.round - b.round);
   out.latest = out.rounds[out.rounds.length - 1];
+  // 票集取**各轮的并集**:phase 的复核覆盖是几轮加起来的事 ——
+  // 只看最新一轮会把「上轮已盖、本轮增量核销」的票误报成没盖。
+  out.tickets = [...new Set(out.rounds.flatMap((r) => r.tickets ?? []))];
   // 停滞只看最新一轮的走向:中间有过反弹、最后收敛了就是收敛(3→3→1 = 收敛)
   if (out.rounds.length >= 2) {
     const cur = out.rounds[out.rounds.length - 1], prev = out.rounds[out.rounds.length - 2];
@@ -96,6 +112,19 @@ function frontmatter(text) {
   return out;
 }
 
+/**
+ * 预算/用量字段的取值口(42-06):`12 calls / 20 min` 这样的写法读出两个数。
+ * 读不出数 → null(判不了不猜:旧工件没有这两个字段,机器不判它们,也不因此翻掉取代关系)。
+ */
+function parseUsageField(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return null;
+  const calls = s.match(/(\d+)\s*(?:calls|次|工具调用)/i);
+  const minutes = s.match(/(\d+)\s*(?:min|mins|分钟)/i);
+  if (!calls && !minutes) return null;
+  return { calls: calls ? Number(calls[1]) : null, minutes: minutes ? Number(minutes[1]) : null };
+}
+
 /** 派预审的提示词。判据在 mm-gsd-verify「执行前预审」节,这里只给调用形状。
  *  宿主装了 mm-gsd-plan-reviewer 卡(reviewerCard,物理只读)就用卡派;没卡按本提示词派。 */
 
@@ -119,6 +148,7 @@ export const REVIEW_PROMPT = [
   `  · 条目上限:本轮最多核验 ${REVIEW_ITEM_CAP.perTicket} 条/票、全 phase 合计 ${REVIEW_ITEM_CAP.perPhase} 条 —— 核不完就不核,不许自己往上扩范围`,
   "  · 核验分工:事实类断言先做机械取证(切行段 / 跑 grep / 数计数)成批核,只有取舍与语义题才交给你判",
   "  · 未核实项出口:到上限仍未核的条目,列成「未核实项」清单交回(附已核/未核计数),不许自行补读去扩范围",
+  "  · 预算已给定(harness / Task 配置,不在本提示里):工具调用数/时长超了就把没核完的列成「未核实项」清单交回,不许静默扩范围",
   "  · 只报发现,不处方 —— 改法归写票的人",
   "  · 发现清单以文本返回,不写任何文件;PLAN-CHECK 工件由调用方落盘:",
   "    status(passed|blocked)/blockers/warnings/plan",
@@ -134,9 +164,60 @@ export function checkPlanReady({ planPath }, phaseCtx = {}) {
   const problems = [];
   const classified = [];
   const superseded = Boolean(phaseCtx.superseded);
+  // phase 级收敛工件(42-06):机器从此看得见它的 **status** 与它盖的票集 ——
+  // 此前只看「工件在不在」,于是 status=blocked 的工件照样让命令输出「可以开工」。
+  // 调用方把读好的工件传进来(单一读口,免得两处各读一遍各说各话);没传就自己读一次
+  // (phaseDir + phase 给了就读)—— 两者都拿不到时**不判**(判不了不猜:旧调用方零回归)。
+  const conv = phaseCtx.convergence
+    ?? (phaseCtx.phaseDir && phaseCtx.phase ? readPhaseConvergence(phaseCtx.phaseDir, phaseCtx.phase) : null);
+  const convRound = conv?.latest ?? null;
+  const convPhase = String(phaseCtx.phase ?? "");
+  if (superseded && convRound) {
+    // ① status:blocked ⇒ 不许开工(机器从此看得见预审结论本身)
+    const cst = String(convRound.status ?? "").trim();
+    if (cst && cst !== "passed") {
+      problems.push({
+        msg: `${base}: phase ${convPhase} 的收敛工件(${convRound.file}) status=${cst} —— 预审结论不是 passed,不许开工`,
+        fix: "把判断项 findings 交回 mm-gsd-plan 修,复审一次(≤2 轮);结论落 status: passed 再跑本命令",
+      });
+    }
+    // ② 预算面:声明预算 vs 实际用量 —— 两个字段比大小,超了就按「未核实项」出口交回
+    // 「工件声称盖了票集」看**各轮票集的并集**(phase 的覆盖是几轮加起来的事);
+    // 预算与用量是**每轮各记各的** —— 比的是最新一轮那两个字段。
+    if (conv?.tickets?.length) {
+      const hasBudget = String(convRound.budgetRaw ?? "").trim() !== "";
+      const hasUsage = String(convRound.usageRaw ?? "").trim() !== "";
+      if (!hasBudget || !hasUsage) {
+        problems.push({
+          msg: `${base}: phase ${convPhase} 的收敛工件声明了覆盖票集,却没带声明预算/实际用量两个字段 —— 预审的用量得看得见`,
+          fix: "工件前置区补 budget: <n> calls / <n> min 与 usage: <n> calls / <n> min(声明预算来自 harness / Task 配置,复核者不得自己抄成「我声明的」)",
+        });
+      }
+      const b = convRound.budget, u = convRound.usage;
+      if (b && u) {
+        const overCalls = u.calls != null && b.calls != null && u.calls > b.calls;
+        const overMin = u.minutes != null && b.minutes != null && u.minutes > b.minutes;
+        if (overCalls || overMin) {
+          const parts = [];
+          if (overCalls) parts.push(`调用数 ${u.calls} > 预算 ${b.calls}`);
+          if (overMin) parts.push(`时长 ${u.minutes}min > 预算 ${b.minutes}min`);
+          problems.push({
+            msg: `${base}: phase ${convPhase} 的预审实际用量超声明预算(${parts.join(";")})—— 超预算不许静默扩范围`,
+            fix: "把没核完的条目列成「未核实项」清单交回(附已核/未核计数),不许自行补读去扩范围",
+          });
+          if (!convRound.hasUnverifiedList) {
+            problems.push({
+              msg: `${base}: phase ${convPhase} 的预审超预算,工件里却没有「未核实项」清单 —— 超预算的轮次必须把没核完的交回来`,
+              fix: "在工件里加「未核实项」节:列出没核完的条目与已核/未核计数",
+            });
+          }
+        }
+      }
+    }
+  }
   if (!existsSync(cf)) {
     // phase 收敛工件在场 ⇒ 票级预审被取代(R-26):缺票级工件不再是「没人审」
-    if (superseded) return { state: "passed", problems, classified, superseded: true };
+    if (superseded) return { state: problems.length ? "blocked" : "passed", problems, classified, superseded: true };
     problems.push({ msg: `${base}: 没有预审结论(${cf.split(/[\\/]/).pop()})—— 机械合规过了不等于这份计划成立`, fix: "派一个全新上下文的只读子代理做预审,结论落盘到该文件" });
     return { state: "missing", problems };
   }
