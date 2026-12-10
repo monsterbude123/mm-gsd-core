@@ -76,7 +76,25 @@ const CONTRACTS = {
     keys: ["phase", "status", "delivered", "docs_synced"],
     enumKeys: { status: SHIP_STATUSES },
     sections: [/^##\s*交付内容\s*$/m],
-    fixes: { status: "status: shipped(或 held)", delivered: "delivered: PR #128 —— 真实位置,不要留 <占位符>", docs_synced: "docs_synced: yes(没改文档写 no 并说明)" },
+    fixes: { phase: "phase: <NN>", status: "status: shipped(或 held)", delivered: "delivered: PR #128 —— 真实位置,不要留 <占位符>", docs_synced: "docs_synced: yes(没改文档写 no 并说明)" },
+  },
+  // 交接清单(phase 42 D-06):「强制换人交接」节 + 四个固定小标题列为必填 ——
+  // 自由文本交接会层层衰减(每次转述少一点),抄模板就抄全是唯一能守住形状的便宜办法。
+  //
+  // **必填只到模板层**:实例层没有门禁(validateInstance 只对 kind=context 的接线实例跑
+  // 实例级校验,真实 .planning/HANDOFF.md 不强制)—— 真实工件层强制是另一道门,不在这一票。
+  //
+  // 为什么必须显式登记这一条:checkTemplates 按**文件名**查契约,未登记的模板是**静默放过**、
+  // 不是判红 —— 只加模板不登记,「必填」就只是散文里的一句「应该写」。
+  "handoff.md": {
+    frontmatterFree: true,
+    sections: [
+      /^##\s*强制换人交接\s*$/m,
+      /^####\s*已读文件与关键位置\s*$/m,
+      /^####\s*已做过的决定与理由\s*$/m,
+      /^####\s*已核销状态\s*$/m,
+      /^####\s*最近触碰的文件清单\s*$/m,
+    ],
   },
 };
 
