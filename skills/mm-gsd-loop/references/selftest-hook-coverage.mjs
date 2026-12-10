@@ -7,6 +7,7 @@
 // 自测要的是红,不是栈;先在未修复代码上跑出红,修完转绿,才许 bump 基线。
 
 import { readdirSync, readFileSync, existsSync, copyFileSync, mkdirSync, lstatSync, appendFileSync } from "node:fs";
+import { locateMmGsdBin } from "./bin-locator.mjs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -63,6 +64,16 @@ export function runHookCoverageCases(t) {
     "install:不再硬编码 TOOLS 字面量(必须由 manifest 的 HOST_MATCHERS 生成)");
   eqN(/hook-coverage\.mjs/.test(installSrc), true,
     "install:从 hooks/hook-coverage.mjs 导入清单(单源)");
+
+  // ---- D2. 入口的公共区 hook 刷新按 manifest 走(含 role=lib)----
+  // G-42-8:入口只拷两个硬编码文件 → 遥测 hook import 的 hook-coverage.mjs(role=lib)停在旧版
+  // → 派生字段一个都不写、按设计静默降级(异常 exit 0)→ 用户机器上判红不可达且不报错。
+  // bin 路径必须形态感知(R-36/R-37):仓内与装回形态的层级不同 → 走共用解析器。
+  const entrySrc = read(locateMmGsdBin(import.meta.url));
+  eqN(/for \(const f of \["guard-dangerous-git\.mjs", "mm-gsd-tool-telemetry\.mjs"\]\)/.test(entrySrc), false,
+    "入口:公共区 hook 刷新不再硬编码文件列表(必须按 manifest 的 HOOK_FILES 走,含 role=lib 那一份)");
+  eqN(/HOOK_FILES/.test(entrySrc) && /refreshPublicHooks/.test(entrySrc), true,
+    "入口:公共区 hook 刷新走 manifest 的 HOOK_FILES,install 与 update 两条路共用同一处");
   eqN(HOSTS.minimax?.hook, "minimax", "HOSTS:minimax 有 hook 形态(不再 hook:null 跳过)");
   eqN(HOSTS.minimax?.config, ".minimax/hooks.json", "HOSTS:minimax 的 hooks 配置指向 .minimax/hooks.json");
 

@@ -259,6 +259,31 @@ function fetchPublished(version) {
 // 与 install 的分工:install 是首次安装(尊重已有内容、会备份、可交互);update 是更新,
 // 语义就是「用最新那份盖掉装出去的那份」—— 不问、不比对、不保留用户改动。
 // 卡与守卫脚本是生成物,不是用户数据;真有自定义需求的用户应该改 SKILL.md 而不是卡。
+// 公共区 hook 文件刷新:清单单源在 hook-coverage.mjs 的 HOOK_FILES。
+// 为什么不硬编码文件名:遥测 hook import 的 hook-coverage.mjs(role=lib)一旦停在旧版,
+// 它就拿不到新增的派生函数 -> 派生字段一个都不写、而且按设计静默降级(异常 exit 0)
+// -> 用户机器上「实例身份」这一档永远不可得,判红路径不可达,且没有任何报错。
+// role=project 的那一份(项目级提交前检查)走动作 3,不进公共区。
+async function refreshPublicHooks(skillsSrc) {
+  const dir = join(HOME, ".agents", "hooks");
+  mkdirSync(dir, { recursive: true });
+  let HOOK_FILES = [];
+  try {
+    ({ HOOK_FILES } = await import(pathToFileURL(join(skillsSrc, "mm-gsd-loop", "hooks", "hook-coverage.mjs")).href));
+  } catch {
+    return { dir, copied: 0, skipped: 0 };
+  }
+  let copied = 0, skipped = 0;
+  for (const entry of HOOK_FILES) {
+    if (entry.role === "project") { skipped++; continue; }
+    const src = join(skillsSrc, "mm-gsd-loop", "hooks", entry.file);
+    if (!existsSync(src)) { skipped++; continue; }
+    cpSync(src, join(dir, entry.file));
+    copied++;
+  }
+  return { dir, copied, skipped };
+}
+
 async function update() {
   const local = has("--local");
   const target = has("--dir") ? resolve(val("--dir")) : local ? join(process.cwd(), ".agents", "skills") : join(HOME, ".agents", "skills");
@@ -319,6 +344,13 @@ async function update() {
     writeFileSync(join(target, MANIFEST), JSON.stringify(manifest, null, 2) + "\n");
     ok(`${names.length} 个技能已覆盖`);
 
+    // 1.5) 公共区 hook 文件刷新:与 install 同一条路径(清单单源、含 lib)——
+    //      遥测 hook import 的 hook-coverage.mjs 若停在旧版,派生字段静默不写,判红路径不可达。
+    if (!local && !has("--dir")) {
+      const r = await refreshPublicHooks(skillsSrc);
+      log(`  ${C.g}+${C.x} 公共区 hook 文件已刷新 ${r.copied} 个 → ${r.dir}(含 lib;hook 配置不动)`);
+    }
+
     // 2) 宿主指针卡:无条件覆盖 mm-gsd 自己的卡。卡是生成物(读 SKILL.md 现拼),不比对指纹。
     //    宿主清单用包内 HOSTS(单一真相源);目录存在才写,不硬造目录结构。--local/--dir 只更新技能。
     let cards = 0;
@@ -364,15 +396,11 @@ async function update() {
       }
     }
 
-    // 3) 守卫/遥测脚本:公共区文件刷新(各宿主 hook 配置指向它,配置本身不动 —— 那是 install --hooks 的活)
+    // 3) 公共区 hook 文件刷新:按清单(hook-coverage.mjs 的 HOOK_FILES)走,含 role=lib 的那一份 ——
+    //    遥测 hook 依赖的那个 lib 停在旧版时,派生字段会静默不写(用户机器上判红不可达且不报错)。
     if (!local && !has("--dir")) {
-      const hooksDir = join(HOME, ".agents", "hooks");
-      mkdirSync(hooksDir, { recursive: true });
-      for (const f of ["guard-dangerous-git.mjs", "mm-gsd-tool-telemetry.mjs"]) {
-        const src = join(skillsSrc, "mm-gsd-loop", "hooks", f);
-        if (existsSync(src)) cpSync(src, join(hooksDir, f));
-      }
-      log(`  ${C.g}+${C.x} 守卫/工具遥测脚本已刷新 → ${hooksDir}(hook 配置不动;要接线用 install --hooks)`);
+      const r = await refreshPublicHooks(skillsSrc);
+      log(`  ${C.g}+${C.x} 公共区 hook 文件已刷新 ${r.copied} 个 → ${r.dir}(含 lib;hook 配置不动;要接线用 install --hooks)`);
     }
 
     head("完成");
