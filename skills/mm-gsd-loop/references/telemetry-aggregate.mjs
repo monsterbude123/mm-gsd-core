@@ -191,7 +191,7 @@ export function runToolStats({ path, log = console.log }) {
   const judge = judgeReuse(rows, ident);
   const L = [
     `\nmm-gsd 工具日志(${rows.length} 行,${byCwd.size} 个项目;日志 ${path})`,
-    "  时长为近似值:窗口 = 实例首段 → 该实例的下一次派发,单票时长按各实例分段归集(近似,宿主无实例结束信号) —— 观测面,不判红",
+    "  时长为近似值:窗口 = 实例首段 → 该实例的下一次派发,单票时长按各实例分段归集(近似,宿主无实例结束信号) —— 观测面;本命令另附复用纪律判定(见下),那一块**会判红**",
     ...renderFrictionOverview(computeToolFriction(rows)),
     // 34-02(REQ-70):resume 复用率与 context-thrash —— 与摩擦概览并排,同一观测面纪律
     ...renderEfficiencyOverview(computeEfficiency(rows)),
